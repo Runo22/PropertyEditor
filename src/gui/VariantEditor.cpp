@@ -123,4 +123,15 @@ namespace rpe
         _editor->setReadOnly(ro);
     }
 
+    void VariantEditor::setTypeLabelVisible(bool visible)
+    {
+        _typeLabel->setVisible(visible);
+    }
+    bool VariantEditor::isTypeLabelVisible() const
+    {
+        // isHidden, not isVisible: the answer shouldn't depend on whether the
+        // editor itself is on screen yet.
+        return !_typeLabel->isHidden();
+    }
+
 } // namespace rpe

@@ -8,6 +8,7 @@
 #include <rttr/registration.h>
 
 #include <QApplication>
+#include <QLabel>
 
 #include <cstdio>
 
@@ -74,6 +75,22 @@ int main(int argc, char** argv)
     editor.updateVariant(rttr::variant(Other { 7 }));
     check("type change falls back to setVariant (model reset)", resets > resetsAfterBind);
     check("new type shows after fallback", cell(model, 0) == QStringLiteral("7"));
+
+    // ── The type-name label above the grid can be turned off ──────────────────
+    {
+        auto* label = editor.findChild<QLabel*>(QString(), Qt::FindDirectChildrenOnly);
+        check("the type label is shown by default", editor.isTypeLabelVisible() && label && !label->isHidden());
+        editor.setTypeLabelVisible(false);
+        check("setTypeLabelVisible(false) hides it", !editor.isTypeLabelVisible() && label->isHidden());
+        editor.setVariant(rttr::variant(Camera {}));
+        editor.clear();
+        editor.setVariant(rttr::variant(Other { 1 }));
+        check("...and it stays hidden across setVariant / clear", !editor.isTypeLabelVisible() && label->isHidden());
+        check("the grid itself is unaffected", !editor.editor()->isHidden());
+        editor.setTypeLabelVisible(true);
+        check("setTypeLabelVisible(true) shows it again, with the current type",
+              editor.isTypeLabelVisible() && !label->isHidden() && !label->text().isEmpty());
+    }
 
     printf(g_fails ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", g_fails);
     return g_fails ? 1 : 0;
