@@ -10,6 +10,7 @@
 #include "rpe/ecs/ComponentScan.h"
 
 #include <algorithm>
+#include <new>
 
 namespace rpe
 {
@@ -29,6 +30,17 @@ namespace rpe
             std::shared_ptr<MirrorLiveToken> alive;
             EcsMirror* self;
         };
+
+        // Drop a flecs handle WITHOUT calling into the world. flecs >= 4.2 finalises
+        // an unowned query when its last handle is released or overwritten — a world
+        // call, and a read of freed memory once the world is gone. Re-constructing
+        // the handle in place forgets the pointer instead (flecs < 4.2 did exactly
+        // this on assignment); the query itself is reclaimed at world fini.
+        template <typename Handle>
+        void forgetHandle(Handle& h) noexcept
+        {
+            ::new (static_cast<void*>(&h)) Handle();
+        }
 
         // Short (unscoped) form of a name: the segment after the last "::".
         QString shortName(const QString& s)
@@ -235,17 +247,17 @@ namespace rpe
             }
             _search = {};
         }
-        // Drop our handles. The flecs C++ handle move-assignment only overwrites the
-        // stored pointer — it never calls into the world — so this is safe even if
-        // the world is already gone or owned by another (busy) thread.
+        // Drop our handles WITHOUT calling into the world (forgetHandle), so this is
+        // safe even if the world is already gone or owned by another (busy) thread.
+        // Plain assignment is not: flecs >= 4.2 finalises the query on overwrite.
         _haveQuery = false;
         _haveSystem = false;
-        _entityQuery = flecs::query<>();
+        forgetHandle(_entityQuery);
         _queryBuilt = false;
         _queryReqId = 0;
-        _componentQuery = flecs::query<>();
+        forgetHandle(_componentQuery);
         _bridgedIds.clear();
-        _system = flecs::system();
+        _system = flecs::system(); // an entity id only — never touches the world
         _world = nullptr;
     }
 
@@ -287,6 +299,15 @@ namespace rpe
         // read is race-free WITHOUT the per-frame sync barrier that immediate() would
         // force. On an uncapped sim that barrier used to dominate (thousands of
         // worker syncs per second); this way the world never stalls for the mirror.
+        // The system has a fixed name, so a re-attach to the same world finds the
+        // one a previous binding left behind (inert, keyed to its dead token).
+        // flecs >= 4.2 refuses to init a system over an existing one (older versions
+        // replaced its callback), so remove it first. Safe here: _install runs on the
+        // sim thread outside progress(), and that system is never mid-run now.
+        if (flecs::entity old = w.lookup("rpe::EcsMirror"); old && old.has(flecs::System))
+        {
+            old.destruct();
+        }
         auto token = _alive;
         _system = w.system("rpe::EcsMirror")
                       .kind(flecs::PostUpdate)

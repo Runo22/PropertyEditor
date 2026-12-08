@@ -356,8 +356,7 @@ int main(int argc, char** argv)
     // then ASSERT in debug flecs when the GUI selects it (get_mut on a dataless
     // id). It must be filtered out of the published component list.
     {
-        auto scopeParent = world.entity("markers");
-        auto marker = world.scope(scopeParent).entity("Speed"); // leaf "Speed", no data
+        auto marker = world.entity("markers::Speed"); // scope "markers", leaf "Speed", no data
         b.add(marker);
 
         mirror.setInterest(bid, "Speed", { QStringLiteral("v") });

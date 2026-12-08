@@ -65,7 +65,7 @@ if(RPE_WITH_FLECS)
         else()
             FetchContent_Declare(flecs
                 GIT_REPOSITORY https://github.com/SanderMertens/flecs.git
-                GIT_TAG        v4.1.5
+                GIT_TAG        v4.2.0
                 GIT_SHALLOW    TRUE)
             if(RPE_FLECS_SHARED)
                 set(FLECS_SHARED ON  CACHE BOOL "" FORCE)
@@ -324,6 +324,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_mirror_teardown_test test/mirror_teardown_test.cpp)
     target_link_libraries(rpe_mirror_teardown_test PRIVATE rpe_gui)
+
+    add_executable(rpe_mirror_reattach_test test/mirror_reattach_test.cpp)
+    target_link_libraries(rpe_mirror_reattach_test PRIVATE rpe_gui)
 
     add_executable(rpe_mirror_threaded_test test/mirror_threaded_test.cpp)
     target_link_libraries(rpe_mirror_threaded_test PRIVATE rpe_gui)
