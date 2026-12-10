@@ -100,18 +100,37 @@ who haven't touched their list; the dialog offers *Restore defaults*.
 
 ## Persistence
 
-The widget saves itself — no wiring, no extra file. It writes to the
-application's default `QSettings` (whatever `QCoreApplication`'s organization /
-application name selects, the same store the host already uses) under the group
+The widget saves itself — no wiring. Kept under the group
 **`rpe/PinnedProperties`**:
 
 - the auto-pin rules (written as soon as they change),
 - the view mode and the property-column share.
 
-It doesn't touch anything else in the store. `setSettingsGroup("other/group")`
-moves it (e.g. two widgets), `setSettingsGroup("")` turns it off.
-`saveState()` / `restoreState()` also give the same state as a `QByteArray`
-(JSON) if the host prefers to store it itself. Hand-made pins are not saved.
+Where it goes:
+
+| Situation | Store |
+|---|---|
+| `setSettingsFile(path)` called | that file — e.g. the host's own INI; the host's keys are left alone |
+| `QCoreApplication::organizationName()` set | the application's default `QSettings` (registry on Windows) |
+| no organization name | an INI file of its own: `<AppConfigLocation>/rpe-pinned-properties.ini` (Windows: `%LOCALAPPDATA%\<app>\`) |
+
+The last row exists because Qt's default `QSettings` can't store anything
+without an organization name — on Windows nothing is written at all, silently.
+`settingsLocation()` returns the path actually used; a failed save logs one
+`qWarning`. The store is chosen when the state is loaded (at construction, or
+by `setSettingsGroup` / `setSettingsFile`), and saves go to the same place.
+
+If the host keeps its state in its own INI, one line puts the watch list in the
+same file:
+
+```cpp
+pinWidget.setSettingsFile(QCoreApplication::applicationDirPath() + "/MyApp.ini");
+```
+
+`setSettingsGroup("other/group")` moves the group (e.g. two widgets),
+`setSettingsGroup("")` turns it off. `saveState()` / `restoreState()` also give
+the same state as a `QByteArray` (JSON) if the host prefers to store it itself.
+Hand-made pins are not saved.
 
 ## Using the widget
 
