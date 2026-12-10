@@ -12,6 +12,7 @@
 //     values, reorders, names given as text;
 //   • the browser in mirror AND direct mode: grid, edit, grouped search, pins by
 //     name through reorder / erase / re-add, names sent as text from the sim.
+#include "pin_test_util.h"
 #include <rpe/core/EditorHints.h>
 #include <rpe/core/NamedElement.h>
 #include <rpe/core/PropertySearch.h>
@@ -629,9 +630,9 @@ static void testBrowser(bool mirrorMode)
     pump(20);
     auto* pinTree = pins.findChild<QTreeWidget*>();
     const auto pinText = [&](const char* prop) {
-        for (int i = 0; pinTree && i < pinTree->topLevelItemCount(); ++i)
-            if (pinTree->topLevelItem(i)->text(1) == QString::fromLatin1(prop))
-                return pinTree->topLevelItem(i)->text(2);
+        for (QTreeWidgetItem* it : pintest::rows(pinTree))
+            if (pintest::property(it) == QString::fromLatin1(prop))
+                return it->text(1);
         return QStringLiteral("<no row>");
     };
     QStringList keys;

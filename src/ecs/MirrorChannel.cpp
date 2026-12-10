@@ -182,6 +182,70 @@ namespace rpe
         _pinEdits.emplace_back(key, std::move(value));
     }
 
+    bool MirrorChannel::AutoPinRule::matches(const QString& pattern, const QString& text)
+    {
+        if (pattern.isEmpty())
+        {
+            return true;
+        }
+        // Iterative wildcard match with backtracking to the last '*'.
+        int p = 0, t = 0, star = -1, mark = 0;
+        const int pn = pattern.size(), tn = text.size();
+        while (t < tn)
+        {
+            if (p < pn && (pattern[p] == QLatin1Char('?') || pattern[p].toCaseFolded() == text[t].toCaseFolded()))
+            {
+                ++p;
+                ++t;
+            }
+            else if (p < pn && pattern[p] == QLatin1Char('*'))
+            {
+                star = p++;
+                mark = t;
+            }
+            else if (star >= 0)
+            {
+                p = star + 1;
+                t = ++mark;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        while (p < pn && pattern[p] == QLatin1Char('*'))
+        {
+            ++p;
+        }
+        return p == pn;
+    }
+
+    void MirrorChannel::setAutoPins(const QVector<AutoPinRule>& rules)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _autoPins = rules;
+        _autoPinsChanged = true;
+    }
+
+    bool MirrorChannel::pollAutoPinTargets(QVector<AutoPinTarget>& out)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (!_outAutoTargetsDirty)
+        {
+            return false;
+        }
+        out = _outAutoTargets;
+        _outAutoTargetsDirty = false;
+        return true;
+    }
+
+    void MirrorChannel::publishAutoPinTargets(const QVector<AutoPinTarget>& targets)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _outAutoTargets = targets;
+        _outAutoTargetsDirty = true;
+    }
+
     std::vector<MirrorChannel::PinValue> MirrorChannel::pollPinValues()
     {
         std::lock_guard<std::mutex> lk(_m);
@@ -333,6 +397,9 @@ namespace rpe
         in.edits.swap(_edits);
         in.structurals.swap(_structurals);
         in.pins = _pins;
+        in.autoPins = _autoPins;
+        in.autoPinsChanged = _autoPinsChanged;
+        _autoPinsChanged = false;
         in.pinEdits.swap(_pinEdits);
         in.resync = _resync;
         _resync = false;

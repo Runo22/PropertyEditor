@@ -221,6 +221,45 @@ namespace rpe
                 return entity == o.entity && component == o.component && path == o.path;
             }
         };
+        // An AUTO-PIN rule: watch `field` on EVERY entity that has a component
+        // matching `component` — including entities created later, or destroyed and
+        // created again. Rules are resolved producer-side (the GUI never needs the
+        // full entity list); see setAutoPins / pollAutoPinTargets.
+        struct AutoPinRule
+        {
+            // Component name, '*' and '?' allowed. Matched against the full scoped
+            // path ("game.FlightData") and the leaf name ("FlightData"), so
+            // "ExtU_HURJET_*_T" survives a model version in the type name.
+            QString component;
+            QString field;  // property dot-path inside the component ("pos.x")
+            QString entity; // entity-name pattern ('*', '?'); empty = every entity
+            bool operator==(const AutoPinRule& o) const
+            {
+                return component == o.component && field == o.field && entity == o.entity;
+            }
+            bool operator!=(const AutoPinRule& o) const
+            {
+                return !(*this == o);
+            }
+            // Wildcard match used for both names: '*' any run, '?' one character,
+            // case-insensitive, whole text. An empty pattern matches everything.
+            static bool matches(const QString& pattern, const QString& text);
+        };
+        // One concrete watch an auto-pin rule resolved to right now.
+        struct AutoPinTarget
+        {
+            PinKey key;          // rawId 0: rules address plain components
+            QString entityLabel; // as the entity list shows it
+            int rule = -1;       // index into the rule list it came from
+            bool operator==(const AutoPinTarget& o) const
+            {
+                return key == o.key && entityLabel == o.entityLabel && rule == o.rule;
+            }
+            bool operator!=(const AutoPinTarget& o) const
+            {
+                return !(*this == o);
+            }
+        };
         struct PinValue
         {
             PinKey key;
@@ -339,6 +378,13 @@ namespace rpe
         // that is merely temporarily unresolvable — e.g. its bridge hasn't registered
         // yet — is NOT reported here.)
         QVector<PinKey> pollDeadPins();
+        // Replace the auto-pin rules. The producer resolves them to concrete targets
+        // (re-checked a few times a second, so new entities show up by themselves)
+        // and mirrors their values like pins; their values arrive via pollPinValues.
+        void setAutoPins(const QVector<AutoPinRule>& rules);
+        // The targets the rules resolve to now. True if changed since the last poll
+        // (always true once after setAutoPins).
+        bool pollAutoPinTargets(QVector<AutoPinTarget>& out);
 
         // ── GUI thread: results ──────────────────────────────────────────────────
         bool pollEntities(QVector<EntityEntry>& out);
@@ -373,6 +419,8 @@ namespace rpe
             std::vector<EditRequest> edits;                      // drained
             std::vector<StructuralEdit> structurals;              // drained
             QVector<PinKey> pins;                                 // current pin set
+            QVector<AutoPinRule> autoPins;                        // current auto-pin rules
+            bool autoPinsChanged = false; // setAutoPins since the last intent → resolve + publish now
             std::vector<std::pair<PinKey, rttr::variant>> pinEdits; // drained
             bool resync = false; // consumer reset its view → resend everything
             bool catalogRefresh = false; // rescan catalog + prefabs now
@@ -389,6 +437,7 @@ namespace rpe
         // Report pins whose target no longer exists (entity destroyed / component
         // removed). Coalesced producer-side by pin identity.
         void publishDeadPins(const QVector<PinKey>& keys);
+        void publishAutoPinTargets(const QVector<AutoPinTarget>& targets);
         void publishCatalog(const QStringList& catalog); // legacy → non-tag entries
         void publishCatalogEntries(const QVector<CatalogEntry>& entries);
         void publishPrefabs(const QVector<PrefabEntry>& prefabs);
@@ -412,6 +461,8 @@ namespace rpe
         std::vector<EditRequest> _edits;
         std::vector<StructuralEdit> _structurals;
         QVector<PinKey> _pins;
+        QVector<AutoPinRule> _autoPins;
+        bool _autoPinsChanged = false;
         std::vector<std::pair<PinKey, rttr::variant>> _pinEdits;
         bool _resync = false; // set by requestResync(), drained by takeIntent()
         qulonglong _searchEntity = 0;
@@ -437,6 +488,8 @@ namespace rpe
         QHash<QString, PinValue> _outPinValues;
         // Pins whose target vanished, coalesced by the same key (drained by the GUI).
         QHash<QString, PinKey> _outDeadPins;
+        QVector<AutoPinTarget> _outAutoTargets;
+        bool _outAutoTargetsDirty = false;
         SearchResults _outSearch; // latest complete search round
         bool _outSearchDirty = false;
 

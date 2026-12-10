@@ -91,6 +91,17 @@ namespace rpe
         }
         // Tint these paths as pinned in the tree (see PropertyModel::setPinnedPaths).
         void setPinnedPaths(const QSet<QString>& paths);
+        // Of those, the ones an auto-pin rule pins (every entity): their menu offers
+        // "Remove auto-pin" instead of "Unpin". With pinning enabled the menu also
+        // offers "Pin on every entity (auto-pin)" → autoPinRequested.
+        void setAutoPinnedPaths(const QSet<QString>& paths)
+        {
+            _autoPinnedPaths = paths;
+        }
+        void setAutoPinningEnabled(bool on)
+        {
+            _autoPinningEnabled = on;
+        }
 
         // ── Chrome ───────────────────────────────────────────────────────────────
         void setToolbarVisible(bool visible);
@@ -162,6 +173,9 @@ namespace rpe
         // Pin/unpin requests from the context menu (only when pinning is enabled).
         void pinRequested(const QString& path);
         void unpinRequested(const QString& path);
+        // Auto-pin (rule: this field on every entity) requests from the context menu.
+        void autoPinRequested(const QString& path);
+        void autoUnpinRequested(const QString& path);
         // The bound type was released — a plugin is unloading (see
         // rpe/core/TypeRelease.h) — and the editor unbound itself. Rebind once the
         // type is registered again (EntityComponentBrowser does this by itself).
@@ -220,6 +234,8 @@ namespace rpe
         // of leaving a silent blank (see _updateEmptyHint).
         QLabel* _emptyHint = nullptr;
         bool _pinningEnabled = false;
+        bool _autoPinningEnabled = true; // the auto-pin entries, when pinning is enabled
+        QSet<QString> _autoPinnedPaths;
     };
 
 } // namespace rpe

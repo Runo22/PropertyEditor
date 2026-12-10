@@ -370,6 +370,23 @@ namespace rpe
         QHash<QString, QString> _lastPinStr; // "e|comp|path" -> last display
         QVector<MirrorChannel::PinKey> _lastPins;
 
+        // Auto-pin rules (sim thread): resolved to concrete targets on change and a
+        // few times a second (entities come and go), their values mirrored like pins.
+        struct AutoPinComp
+        {
+            uint64_t id = 0;
+            QString path;  // "game.FlightData" — the key pins use
+            QString scoped; // "game::FlightData"
+            QString leaf;  // "FlightData"
+            rttr::type type = rttr::type::get<void>();
+        };
+        QVector<MirrorChannel::AutoPinRule> _autoRules;
+        QVector<MirrorChannel::AutoPinTarget> _autoTargets;
+        std::vector<AutoPinComp> _autoComps; // bridged data components, cached by:
+        QPair<int, uint64_t> _autoCompsState { -2, 0 }; // (component count, bridge generation)
+        std::chrono::steady_clock::time_point _autoNext {};
+        QVector<MirrorChannel::AutoPinTarget> _resolveAutoPins(const flecs::world& world);
+
         // Per-pump hot-path caches (sim thread): RTTR types are resolved once per
         // listing rebuild (parallel to _selComps/_selCompIds — resolveByName takes a
         // registry mutex + string work), and the watched paths are pre-split

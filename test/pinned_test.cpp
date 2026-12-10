@@ -1,6 +1,7 @@
 // Pinned watches: values flow for entities/components OUTSIDE the current
 // selection, pin edits write back to the world, the widget rows update, and
 // pinned paths tint the main property tree.
+#include "pin_test_util.h"
 #include <rpe/core/TypeBridge.h>
 #include <rpe/core/TypeRenderer.h>
 #include <rpe/ecs/EcsMirror.h>
@@ -144,13 +145,12 @@ int main(int argc, char** argv)
         w.pollNow();
         auto* tree = w.findChild<QTreeWidget*>();
         QString vText, hpText;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+        for (const auto* it : pintest::rows(tree))
         {
-            const auto* it = tree->topLevelItem(i);
-            if (it->text(1).contains(QStringLiteral("Speed")))
-                vText = it->text(2);
+            if (pintest::property(it).contains(QStringLiteral("Speed")))
+                vText = it->text(1);
             else
-                hpText = it->text(2);
+                hpText = it->text(1);
         }
         check("widget shows the live pinned values", vText == QStringLiteral("9.25") && hpText == QStringLiteral("70"));
 
@@ -173,12 +173,12 @@ int main(int argc, char** argv)
         w.setChannel(mirror.channel());
         w.pin(aid, QStringLiteral("A"), QStringLiteral("Health"), QStringLiteral("hp"));
         auto* tree = w.findChild<QTreeWidget*>();
-        QTreeWidgetItem* it = tree->topLevelItem(0);
+        QTreeWidgetItem* it = pintest::rows(tree).value(0);
 
-        check("a fresh pin shows the placeholder until a value lands", it->text(2) == QStringLiteral("…"));
+        check("a fresh pin shows the placeholder until a value lands", it->text(1) == QStringLiteral("…"));
         // Double-click exactly as a user would: the view opens the editor via the
         // delegate and seeds it (from the live value if any, else the type default).
-        tree->itemDoubleClicked(it, 2);
+        tree->itemDoubleClicked(it, 1);
         auto* spin = tree->viewport()->findChild<QSpinBox*>();
         check("double-clicking a fresh pin opens a type editor (int → spin box)", spin != nullptr);
         check("the fresh-pin editor seeds at the type default (0)", spin && spin->value() == 0);
@@ -190,15 +190,15 @@ int main(int argc, char** argv)
         w.setChannel(mirror.channel());
         w.pin(aid, QStringLiteral("A"), QStringLiteral("Health"), QStringLiteral("hp"));
         auto* tree = w.findChild<QTreeWidget*>();
-        QTreeWidgetItem* it = tree->topLevelItem(0);
-        auto* delegate = tree->itemDelegateForColumn(2);
-        const QModelIndex vIdx = tree->model()->index(0, 2);
+        QTreeWidgetItem* it = pintest::rows(tree).value(0);
+        auto* delegate = pintest::delegate(tree);
+        const QModelIndex vIdx = pintest::index(tree, it);
         const QStyleOptionViewItem opt;
 
         world.progress(0.016f);
         mirror.pump();
         w.pollNow();
-        check("first mirrored value lands (70)", it->text(2) == QStringLiteral("70"));
+        check("first mirrored value lands (70)", it->text(1) == QStringLiteral("70"));
         QWidget* editor = delegate->createEditor(tree->viewport(), opt, vIdx);
         delegate->setEditorData(editor, vIdx);
         auto* spin = qobject_cast<QSpinBox*>(editor);
@@ -206,7 +206,7 @@ int main(int argc, char** argv)
         check("the spin box is seeded with the live value (70)", spin && spin->value() == 70);
         spin->setValue(55);
         delegate->setModelData(editor, tree->model(), vIdx);
-        check("committed value echoes in the row (55)", it->text(2) == QStringLiteral("55"));
+        check("committed value echoes in the row (55)", it->text(1) == QStringLiteral("55"));
         world.progress(0.016f);
         mirror.pump();
         check("delegate edit reached the world (hp == 55)", a.get<Health>().hp == 55);
@@ -229,25 +229,14 @@ int main(int argc, char** argv)
         w.pollNow();
 
         auto* tree = w.findChild<QTreeWidget*>();
-        auto* delegate = tree->itemDelegateForColumn(2);
+        auto* delegate = pintest::delegate(tree);
         const QStyleOptionViewItem opt;
         auto editorFor = [&](const QString& leaf) -> QWidget* {
-            for (int i = 0; i < tree->topLevelItemCount(); ++i)
-            {
-                if (tree->topLevelItem(i)->text(1).endsWith(leaf))
-                {
-                    return delegate->createEditor(tree->viewport(), opt, tree->model()->index(i, 2));
-                }
-            }
-            return nullptr;
+            QTreeWidgetItem* it = pintest::row(tree, leaf);
+            return it ? delegate->createEditor(tree->viewport(), opt, pintest::index(tree, it)) : nullptr;
         };
 
-        auto rowFor = [&](const QString& leaf) {
-            for (int i = 0; i < tree->topLevelItemCount(); ++i)
-                if (tree->topLevelItem(i)->text(1).endsWith(leaf))
-                    return i;
-            return -1;
-        };
+        auto indexFor = [&](const QString& leaf) { return pintest::index(tree, pintest::row(tree, leaf)); };
 
         QWidget* boolEd = editorFor(QStringLiteral("alive"));
         QWidget* enumEd = editorFor(QStringLiteral("team"));
@@ -260,7 +249,7 @@ int main(int argc, char** argv)
         // a new selection reaches the world as the exact enum type.
         if (auto* combo = qobject_cast<QComboBox*>(enumEd))
         {
-            const QModelIndex teamIdx = tree->model()->index(rowFor(QStringLiteral("team")), 2);
+            const QModelIndex teamIdx = indexFor(QStringLiteral("team"));
             delegate->setEditorData(combo, teamIdx);
             check("enum combo lists all names", combo->count() == 3);
             check("enum combo is seeded to the live value (Blue)", combo->currentText() == QStringLiteral("Blue"));
@@ -275,7 +264,7 @@ int main(int argc, char** argv)
         // Commit a bool toggle through the check box.
         if (auto* box = qobject_cast<QCheckBox*>(boolEd))
         {
-            const QModelIndex aliveIdx = tree->model()->index(rowFor(QStringLiteral("alive")), 2);
+            const QModelIndex aliveIdx = indexFor(QStringLiteral("alive"));
             delegate->setEditorData(box, aliveIdx);
             check("check box is seeded to the live value (checked)", box->isChecked());
             box->setChecked(false);
@@ -307,13 +296,13 @@ int main(int argc, char** argv)
         mirror.pump();
         w.pollNow();
         auto* tree = w.findChild<QTreeWidget*>();
-        QTreeWidgetItem* it = tree->topLevelItem(0);
-        check("path pin shows its value", it->text(2) == QStringLiteral("orig.txt"));
+        QTreeWidgetItem* it = pintest::rows(tree).value(0);
+        check("path pin shows its value", it->text(1) == QStringLiteral("orig.txt"));
         // (That the leaf is a std::filesystem::path shows below: it opens a
         // FilePathEditor. The last value itself is private to the widget.)
 
         // Open the editor exactly as a double-click would (this arms the edit guard).
-        tree->itemDoubleClicked(it, 2);
+        tree->itemDoubleClicked(it, 1);
         auto* fe = tree->viewport()->findChild<rpe::FilePathEditor*>();
         check("path pin opens a FilePathEditor", fe != nullptr);
 
@@ -326,12 +315,12 @@ int main(int argc, char** argv)
         world.progress(0.016f);
         mirror.pump();
         w.pollNow();
-        check("live poll does not overwrite the row being edited", it->text(2) == QStringLiteral("orig.txt"));
+        check("live poll does not overwrite the row being edited", it->text(1) == QStringLiteral("orig.txt"));
         check("the in-progress picked path survives the poll", fe->path() == QStringLiteral("picked/from/dialog.dat"));
 
         // Commit → the browsed path reaches the world.
-        auto* delegate = tree->itemDelegateForColumn(2);
-        delegate->setModelData(fe, tree->model(), tree->model()->index(0, 2));
+        auto* delegate = pintest::delegate(tree);
+        delegate->setModelData(fe, tree->model(), pintest::index(tree, it));
         world.progress(0.016f);
         mirror.pump();
         check("browsed path commits to the world",

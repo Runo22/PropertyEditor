@@ -16,6 +16,7 @@
 //   • "worker":  as "blocked", but the unload and the reload run on ANOTHER thread
 //     while the GUI thread waits for it (a host that stops its sim thread and has
 //     it reload the plugin) — the release must not need the GUI thread to run.
+#include "pin_test_util.h"
 #include <rpe/core/TypeBridge.h>
 #include <rpe/ecs/ComponentListWidget.h>
 #include <rpe/ecs/EcsMirror.h>
@@ -221,7 +222,8 @@ static void runCycle(bool mirrorMode, bool guiBlocked, bool onWorker = false)
     {
         auto* tree = pins.findChild<QTreeWidget*>();
         check(name("the watch list shows the reloaded value").c_str(), waitFor([&] {
-                  return tree && tree->topLevelItemCount() == 1 && tree->topLevelItem(0)->text(2).startsWith(QStringLiteral("1234"));
+                  const auto rows = pintest::rows(tree);
+                  return tree && rows.size() == 1 && rows[0]->text(1).startsWith(QStringLiteral("1234"));
               }));
     }
 

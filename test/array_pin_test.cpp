@@ -11,6 +11,7 @@
 //   • edits through element pins land in the right element; an edit to a path
 //     that's gone is dropped;
 //   • the grid offers "Pin to watch list" on array and struct rows too.
+#include "pin_test_util.h"
 #include <rpe/core/TypeBridge.h>
 #include <rpe/core/TypeRenderer.h>
 #include <rpe/ecs/EcsMirror.h>
@@ -228,24 +229,19 @@ static void testWidget()
         w.pollNow();
         QCoreApplication::processEvents();
     };
-    const auto row = [&](const char* path) -> QTreeWidgetItem* {
-        for (int i = 0; i < tree->topLevelItemCount(); ++i)
-            if (tree->topLevelItem(i)->text(1).endsWith(QString::fromLatin1(path)))
-                return tree->topLevelItem(i);
-        return nullptr;
-    };
+    const auto row = [&](const char* path) -> QTreeWidgetItem* { return pintest::row(tree, QString::fromLatin1(path)); };
     const auto text = [&](const char* path) {
         QTreeWidgetItem* it = row(path);
-        return it ? it->text(2) : QStringLiteral("<no row>");
+        return it ? it->text(1) : QStringLiteral("<no row>");
     };
     // Does the value cell open an editor? (Asks the delegate directly.)
     const auto editable = [&](const char* path) {
         QTreeWidgetItem* it = row(path);
         if (!it)
             return false;
-        const QModelIndex idx = tree->model()->index(tree->indexOfTopLevelItem(it), 2);
+        const QModelIndex idx = pintest::index(tree, it);
         QStyleOptionViewItem opt;
-        QAbstractItemDelegate* d = tree->itemDelegateForColumn(2);
+        QAbstractItemDelegate* d = pintest::delegate(tree);
         QWidget* ed = d ? d->createEditor(tree->viewport(), opt, idx) : nullptr;
         if (!ed)
             return false;
@@ -267,16 +263,16 @@ static void testWidget()
     check("a whole element", text("items.[0]") == "{speed, 4}");
     check("whole values never open an editor (known up front)", !editable("Stats.nums") && !editable("Stats.items"));
     check("...nor when learnt from the value (an element's path isn't walked up front)", !editable("items.[0]"));
-    check("...and say why", row("Stats.nums") && row("Stats.nums")->toolTip(2).contains(QStringLiteral("whole array"))
-                                && row("items.[0]") && row("items.[0]")->toolTip(2).contains(QStringLiteral("whole struct")));
+    check("...and say why", row("Stats.nums") && row("Stats.nums")->toolTip(1).contains(QStringLiteral("whole array"))
+                                && row("items.[0]") && row("items.[0]")->toolTip(1).contains(QStringLiteral("whole struct")));
 
     e.get_mut<Stats>().nums.resize(1);
     e.get_mut<Stats>().counts.erase("b");
     pump();
     check("a missing element shows —", text("nums.[1]") == QStringLiteral("—") && text("counts.[b]") == QStringLiteral("—"));
     check("...with no editor", !editable("nums.[1]") && !editable("counts.[b]"));
-    check("...and says why", row("nums.[1]") && row("nums.[1]")->toolTip(2).contains(QStringLiteral("Not there")));
-    check("...the row stays", tree->topLevelItemCount() == 5);
+    check("...and says why", row("nums.[1]") && row("nums.[1]")->toolTip(1).contains(QStringLiteral("Not there")));
+    check("...the row stays", pintest::rows(tree).size() == 5);
     check("the whole array follows", text("Stats.nums") == "[1]");
 
     e.get_mut<Stats>().nums = { 4.f, 5.f, 6.f };
@@ -284,7 +280,7 @@ static void testWidget()
     pump();
     check("back: the value shows again", text("nums.[1]") == "5" && text("counts.[b]") == "9");
     check("...and edits again", editable("nums.[1]"));
-    check("...its tooltip is back to normal", row("nums.[1]") && row("nums.[1]")->toolTip(2).isEmpty());
+    check("...its tooltip is back to normal", row("nums.[1]") && row("nums.[1]")->toolTip(1).isEmpty());
     check("the whole array follows", text("Stats.nums") == "[4, 5, 6]");
 
     // Rapid churn between pumps: whatever the last state is, it's what shows.
@@ -373,10 +369,8 @@ static void testGridMenu()
     pump(20);
     auto* pinTree = pins.findChild<QTreeWidget*>();
     const auto pinText = [&](const char* suffix) {
-        for (int i = 0; pinTree && i < pinTree->topLevelItemCount(); ++i)
-            if (pinTree->topLevelItem(i)->text(1).endsWith(QString::fromLatin1(suffix)))
-                return pinTree->topLevelItem(i)->text(2);
-        return QStringLiteral("<no row>");
+        QTreeWidgetItem* it = pinTree ? pintest::row(pinTree, QString::fromLatin1(suffix)) : nullptr;
+        return it ? it->text(1) : QStringLiteral("<no row>");
     };
     check("...and pinning it watches the whole array", pinText("Stats.nums") == "[1, 2, 3]");
 

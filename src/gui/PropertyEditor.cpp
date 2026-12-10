@@ -1103,7 +1103,14 @@ namespace rpe
             // A named element is pinned by its NAME, so the pin follows it when the
             // array is reordered or resized (rpe/core/NamedElement.h).
             const QString pinPath = srcIdx.data(StablePathRole).toString();
-            if (!_model->isPinnedPath(pinPath) && !_model->isPinnedPath(path))
+            const QString autoPinned = _autoPinnedPaths.contains(pinPath) ? pinPath : (_autoPinnedPaths.contains(path) ? path : QString());
+            if (!autoPinned.isEmpty())
+            {
+                // Pinned by a rule (on every entity): removing it is removing the rule.
+                connect(menu.addAction(tr("Remove auto-pin (every entity)")), &QAction::triggered, this,
+                        [this, autoPinned] { emit autoUnpinRequested(autoPinned); });
+            }
+            else if (!_model->isPinnedPath(pinPath) && !_model->isPinnedPath(path))
             {
                 connect(menu.addAction(tr("Pin to watch list")), &QAction::triggered, this, [this, pinPath] { emit pinRequested(pinPath); });
             }
@@ -1111,6 +1118,11 @@ namespace rpe
             {
                 const QString pinned = _model->isPinnedPath(pinPath) ? pinPath : path;
                 connect(menu.addAction(tr("Unpin from watch list")), &QAction::triggered, this, [this, pinned] { emit unpinRequested(pinned); });
+            }
+            if (autoPinned.isEmpty() && _autoPinningEnabled)
+            {
+                connect(menu.addAction(tr("Pin on every entity (auto-pin)")), &QAction::triggered, this,
+                        [this, pinPath] { emit autoPinRequested(pinPath); });
             }
             menu.addSeparator();
         }

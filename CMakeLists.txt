@@ -220,6 +220,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_executable(rpe_array_pin_test test/array_pin_test.cpp)
     target_link_libraries(rpe_array_pin_test PRIVATE rpe_gui)
 
+    add_executable(rpe_auto_pin_test test/auto_pin_test.cpp)
+    target_link_libraries(rpe_auto_pin_test PRIVATE rpe_gui)
+
     add_executable(rpe_array_ops_test test/array_ops_test.cpp)
     target_link_libraries(rpe_array_ops_test PRIVATE rpe_gui)
 
@@ -288,6 +291,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_dark_style_shot test/dark_style_shot.cpp)
     target_link_libraries(rpe_dark_style_shot PRIVATE rpe_gui)
+
+    add_executable(rpe_pinned_shot test/pinned_shot.cpp)
+    target_link_libraries(rpe_pinned_shot PRIVATE rpe_gui)
 
     add_executable(rpe_optional_test test/optional_test.cpp)
     target_link_libraries(rpe_optional_test PRIVATE rpe_gui)
