@@ -247,6 +247,7 @@ static void runCycle(bool mirrorMode, bool guiBlocked, bool onWorker = false)
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    setvbuf(stdout, nullptr, _IONBF, 0);
     QApplication app(argc, argv);
 
     // An optional argument runs one cycle (0–4) — for debugging.

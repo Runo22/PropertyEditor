@@ -1,6 +1,8 @@
 #pragma once
 // Reading a PinnedPropertiesWidget's tree in tests. Its value rows sit under
-// group rows (By entity: entity → component → field), columns Property | Value.
+// group rows (By entity: entity → [Title] group → field; Side by side: group →
+// field, one value column per entity). Rows with no group sit right under the
+// entity (By entity) or at the top level (Side by side).
 #include <QAbstractItemDelegate>
 #include <QString>
 #include <QTreeWidget>
@@ -14,8 +16,7 @@ namespace pintest
     {
         if (it->childCount() == 0)
         {
-            if (it->parent())
-                out.append(it); // a field row (groups always have rows under them)
+            out.append(it); // a field row (groups always have rows under them)
             return;
         }
         for (int i = 0; i < it->childCount(); ++i)
@@ -31,10 +32,12 @@ namespace pintest
         return out;
     }
 
-    // "Component.field" as shown: the component group's label + the field's.
+    // A field row's "Component.field" (the component's leaf name and the path).
+    constexpr int kPropRole = Qt::UserRole + 44;
     inline QString property(const QTreeWidgetItem* it)
     {
-        return it->parent() ? it->parent()->text(0) + QLatin1Char('.') + it->text(0) : it->text(0);
+        const QString p = it->data(0, kPropRole).toString();
+        return !p.isEmpty() ? p : it->text(0);
     }
 
     // The first field row whose "Component.field" ends with `suffix`.

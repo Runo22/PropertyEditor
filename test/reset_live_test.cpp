@@ -1,6 +1,6 @@
 // Reset / un-freeze must return a node to the CURRENT live value — not a stale one.
 // In mirror mode a node is frozen while an inline editor is open (beginLocalEdit) or
-// via the context menu's "Local edit (freeze live value)". While frozen, live updates
+// via the context menu's "Freeze value". While frozen, live updates
 // were dropped, and the mirror dedups — so after reset the node used to show a stale
 // value (and a stale cached display). Both must now reflect the latest live value.
 #include <rpe/core/TypeRenderer.h>
@@ -107,7 +107,7 @@ int main(int argc, char** argv)
 
         QToolButton* resetBtn = nullptr;
         for (auto* b : editor.findChildren<QToolButton*>())
-            if (b->text() == QStringLiteral("Reset"))
+            if (b->text() == QStringLiteral("Unfreeze all"))
                 resetBtn = b;
         check("Reset button found", resetBtn != nullptr);
 
@@ -156,7 +156,7 @@ int main(int argc, char** argv)
         const bool editorOpen = view->findChild<QSpinBox*>() != nullptr;
         QToolButton* resetBtn = nullptr;
         for (auto* b : editor.findChildren<QToolButton*>())
-            if (b->text() == QStringLiteral("Reset"))
+            if (b->text() == QStringLiteral("Unfreeze all"))
                 resetBtn = b;
         check("inline editor opened, its row pinned against live updates",
               editorOpen && hpVal.siblingAtColumn(0).data(rpe::HasLocalEditRole).toBool());
@@ -191,7 +191,7 @@ int main(int argc, char** argv)
                 hpVal = proxy->index(r, 1);
         QToolButton* resetBtn = nullptr;
         for (auto* b : editor.findChildren<QToolButton*>())
-            if (b->text() == QStringLiteral("Reset"))
+            if (b->text() == QStringLiteral("Unfreeze all"))
                 resetBtn = b;
         view->setCurrentIndex(hpVal);
         view->edit(hpVal);

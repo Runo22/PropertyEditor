@@ -10,7 +10,7 @@
 //     follows the content;
 //   • edits through element pins land in the right element; an edit to a path
 //     that's gone is dropped;
-//   • the grid offers "Pin to watch list" on array and struct rows too.
+//   • the grid offers "Pin" on array and struct rows too.
 #include "pin_test_util.h"
 #include <rpe/core/TypeBridge.h>
 #include <rpe/core/TypeRenderer.h>
@@ -356,7 +356,7 @@ static void testGridMenu()
                 for (QAction* a : m->actions())
                     labels << a->text();
                 for (QAction* a : m->actions())
-                    if (a->text() == QStringLiteral("Pin to watch list"))
+                    if (a->text() == QStringLiteral("Pin"))
                         a->trigger();
                 m->close();
             }
@@ -365,7 +365,7 @@ static void testGridMenu()
         return labels;
     };
 
-    check("the array row offers Pin", menuFor(QStringLiteral("nums")).contains(QStringLiteral("Pin to watch list")));
+    check("the array row offers Pin", menuFor(QStringLiteral("nums")).contains(QStringLiteral("Pin")));
     pump(20);
     auto* pinTree = pins.findChild<QTreeWidget*>();
     const auto pinText = [&](const char* suffix) {
@@ -376,7 +376,7 @@ static void testGridMenu()
 
     view->expand(indexOf(QStringLiteral("items")));
     pump(20);
-    check("an element (struct) row offers Pin", menuFor(QStringLiteral("items.[1]")).contains(QStringLiteral("Pin to watch list")));
+    check("an element (struct) row offers Pin", menuFor(QStringLiteral("items.[1]")).contains(QStringLiteral("Pin")));
     pump(20);
     check("...and its pin shows the element", pinText("items.[1]") == "{armor, 7}");
 

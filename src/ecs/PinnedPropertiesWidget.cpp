@@ -1,5 +1,6 @@
 #include "rpe/ecs/PinnedPropertiesWidget.h"
 
+#include "rpe/core/EditorHints.h"
 #include "rpe/core/NamedElement.h"
 #include "rpe/core/ReadOnly.h"
 #include "rpe/core/RttrBridge.h"
@@ -17,9 +18,11 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QHBoxLayout>
@@ -28,6 +31,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QPainter>
 #include <QScrollBar>
@@ -35,9 +39,11 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -55,6 +61,7 @@ namespace rpe
             PinKeyRole,                      // QString — a value cell's row key
             PinRuleRole,                  // bool — column 0 of a field row put here by a rule
             PinGroupRole,                 // QString — a group's collapse key
+            PinPropRole,                  // QString — a field row's "Component.path" (tests read it: UserRole + 44)
         };
 
         enum RowKind
@@ -65,6 +72,8 @@ namespace rpe
         };
 
         const QString kDefaultGroup = QStringLiteral("rpe/PinnedProperties");
+        // The Session group's key: can't clash with a [Title] (titles are trimmed text).
+        const QString kSessionGroup = QStringLiteral("\x01session");
 
         // U+2026 HORIZONTAL ELLIPSIS via an explicit escape: robust against the
         // compiler misreading the source encoding (a raw non-ASCII literal turns
@@ -108,6 +117,64 @@ namespace rpe
                 t = p.get_type();
             }
             return TypeRenderer::rawType(t);
+        }
+
+        // The pinned leaf's RTTR metadata (rpe::hint::Label / Min / Max / Step /
+        // Decimals), for the row's name and the editor's limits where the pin list
+        // file says nothing.
+        void readLeafMetadata(const MirrorChannel::PinKey& k, PinnedPropertiesWidget::Row& row)
+        {
+            rttr::type t = TypeBridge::resolveByName(k.component.toStdString());
+            if (!t.is_valid() || k.rawId != 0)
+            {
+                return;
+            }
+            const QStringList segs = k.path.split(QLatin1Char('.'), Qt::SkipEmptyParts);
+            for (int i = 0; i < segs.size(); ++i)
+            {
+                if (segs[i].startsWith(QLatin1Char('[')) || segs[i].startsWith(QLatin1Char('{')))
+                {
+                    return; // an element's own metadata isn't walked here
+                }
+                const rttr::property p = TypeRenderer::rawType(t).get_property(segs[i].toStdString());
+                if (!p.is_valid())
+                {
+                    return;
+                }
+                if (i + 1 < segs.size())
+                {
+                    t = p.get_type();
+                    continue;
+                }
+                const auto number = [&](hint::Key key) -> std::optional<double> {
+                    const rttr::variant m = p.get_metadata(key);
+                    bool ok = false;
+                    const double v = m.is_valid() ? m.to_double(&ok) : 0.0;
+                    return ok ? std::optional<double>(v) : std::nullopt;
+                };
+                const rttr::variant label = p.get_metadata(hint::Label);
+                if (label.is_valid())
+                {
+                    if (label.get_type() == rttr::type::get<const char*>())
+                    {
+                        const char* c = label.get_value<const char*>();
+                        row.metaLabel = c ? QString::fromUtf8(c) : QString();
+                    }
+                    else
+                    {
+                        bool ok = false;
+                        const std::string str = label.to_string(&ok);
+                        row.metaLabel = ok ? QString::fromStdString(str) : QString();
+                    }
+                }
+                row.metaMin = number(hint::Min);
+                row.metaMax = number(hint::Max);
+                row.metaStep = number(hint::Step);
+                if (const auto d = number(hint::Decimals))
+                {
+                    row.metaDecimals = int(*d);
+                }
+            }
         }
 
         using LastValues = QHash<QString, rttr::variant>;
@@ -227,14 +294,19 @@ namespace rpe
                     return nullptr; // read-only, a summary, or not there now: never an editor
                 }
                 // Drive the editor from the leaf's declared type (resolvable straight
-                // after pinning) and fall back to the mirrored value's type. No hint
-                // metadata in the pin list → default numeric ranges.
+                // after pinning) and fall back to the mirrored value's type. Limits:
+                // the pin list file's min/max/…, else the property's RTTR hints.
                 const rttr::type t = pinLeafType(row, key, *_values);
                 if (!t.is_valid())
                 {
                     return nullptr;
                 }
-                QWidget* editor = varedit::makeEditor(t, QString(), {}, parent);
+                varedit::EditorHints hints;
+                hints.min = row->effMin();
+                hints.max = row->effMax();
+                hints.step = row->step ? row->step : row->metaStep;
+                hints.decimals = row->decimals ? row->decimals : row->metaDecimals;
+                QWidget* editor = varedit::makeEditor(t, QString(), hints, parent);
                 if (editor)
                 {
                     // An editor is actually open on this row now: pause live refresh
@@ -450,6 +522,14 @@ namespace rpe
         _viewCombo->addItem(tr("Side by side"));
         _viewCombo->setToolTip(tr("By entity: each entity with its components.\nSide by side: one value column per entity."));
         tl->addWidget(_viewCombo);
+        // The pin list file: open it, choose another, reload, back to the host's.
+        _fileButton = new QToolButton(_toolbar);
+        _fileButton->setObjectName(QStringLiteral("pinListMenu"));
+        _fileButton->setText(QStringLiteral("\u22ef"));
+        _fileButton->setToolTip(tr("Pin list file"));
+        _fileButton->setAutoRaise(true);
+        tl->addWidget(_fileButton);
+        connect(_fileButton, &QToolButton::clicked, this, &PinnedPropertiesWidget::_showFileMenu);
         layout->addWidget(_toolbar);
 
         auto* tree = new PinTree(this);
@@ -567,6 +647,7 @@ namespace rpe
         _channel = std::move(channel);
         // Targets belong to the producer they came from: the new one sends its own.
         _autoTargets.clear();
+        _familyTargets.clear();
         _orphanValues.clear();
         _pushPins();
         _pushRules();
@@ -587,7 +668,16 @@ namespace rpe
         return QStringLiteral("%1|%2|%3").arg(k.entity).arg(k.component, k.path);
     }
 
-    // ── Pins ─────────────────────────────────────────────────────────────────────
+    QString PinnedPropertiesWidget::Row::label() const
+    {
+        if (!name.isEmpty())
+        {
+            return name;
+        }
+        return !metaLabel.isEmpty() ? metaLabel : field;
+    }
+
+    // ── Session pins ─────────────────────────────────────────────────────────────
 
     QVector<MirrorChannel::PinKey> PinnedPropertiesWidget::pins() const
     {
@@ -595,9 +685,17 @@ namespace rpe
         out.reserve(_manual.size());
         for (const ManualPin& m : _manual)
         {
-            out.append(m.key);
+            if (!m.waiting)
+            {
+                out.append(m.key);
+            }
         }
         return out;
+    }
+
+    int PinnedPropertiesWidget::waitingPinCount() const
+    {
+        return int(std::count_if(_manual.cbegin(), _manual.cend(), [](const ManualPin& m) { return m.waiting; }));
     }
 
     bool PinnedPropertiesWidget::isPinned(qulonglong entity, const QString& component, const QString& path) const
@@ -625,15 +723,21 @@ namespace rpe
         {
             return;
         }
+        const MirrorChannel::PinKey key { entity, component, path, rawId };
         for (const ManualPin& m : _manual)
         {
-            if (m.key == MirrorChannel::PinKey { entity, component, path, 0 })
+            if (m.key == key)
             {
                 return;
             }
         }
-        _manual.append({ { entity, component, path, rawId }, entityLabel });
+        ManualPin m;
+        m.key = key;
+        m.label = entityLabel;
+        m.order = _manualSeq++;
+        _manual.append(m);
         _pushPins();
+        _pushRules();
         _syncRows();
     }
 
@@ -646,7 +750,9 @@ namespace rpe
             {
                 _manual.removeAt(i);
                 _pushPins();
+                _pushRules();
                 _syncRows();
+                _updateFooter();
                 return;
             }
         }
@@ -660,7 +766,9 @@ namespace rpe
         }
         _manual.clear();
         _pushPins();
+        _pushRules();
         _syncRows();
+        _updateFooter();
     }
 
     void PinnedPropertiesWidget::_pushPins()
@@ -669,6 +777,143 @@ namespace rpe
         {
             _channel->setPins(pins());
         }
+    }
+
+    void PinnedPropertiesWidget::_pushRules()
+    {
+        // A session pin's "family": the entities that have its component (by the
+        // same exact-or-similar name match as the file's lines) and field. Watched
+        // only — that's how a replacement entity is recognised (see
+        // _followReplacements). A pair pin has no name to match: it never follows.
+        QVector<MirrorChannel::AutoPinRule> family;
+        for (ManualPin& m : _manual)
+        {
+            m.family = -1;
+            if (m.key.rawId != 0)
+            {
+                continue;
+            }
+            MirrorChannel::AutoPinRule r { scopedLeaf(m.key.component), m.key.path, QString() };
+            r.watchOnly = true;
+            int i = family.indexOf(r);
+            if (i < 0)
+            {
+                i = family.size();
+                family.append(r);
+            }
+            m.family = i;
+        }
+        if (family != _familyRules)
+        {
+            _familyRules = family;
+            _familyTargets.clear();
+        }
+        if (!_channel)
+        {
+            _targetsPending = false;
+            return;
+        }
+        _rulesGeneration = _channel->setAutoPins(_rules + _familyRules);
+        _targetsPending = true; // the "not found" lines wait for its answer
+    }
+
+    void PinnedPropertiesWidget::_takeTargets(const QVector<MirrorChannel::AutoPinTarget>& targets)
+    {
+        QVector<MirrorChannel::AutoPinTarget> file;
+        QHash<int, QVector<MirrorChannel::AutoPinTarget>> family;
+        const int n = _rules.size();
+        for (const MirrorChannel::AutoPinTarget& t : targets)
+        {
+            if (t.rule < 0)
+            {
+                continue;
+            }
+            if (t.rule < n)
+            {
+                file.append(t);
+            }
+            else
+            {
+                family[t.rule - n].append(t);
+            }
+        }
+        _autoTargets = file;
+        _familyTargets = family;
+        _targetsPending = false;
+    }
+
+    bool PinnedPropertiesWidget::_followReplacements()
+    {
+        // A live session pin notes which entities had its component when it was
+        // taken. When its entity goes, it waits; the first answer from the
+        // simulation that lists an entity it didn't know — one created since — gives
+        // it that entity (the newest if several came at once). A plugin removing one
+        // aircraft and inserting another, with another name and model number, keeps
+        // the pin.
+        bool changed = false;
+        for (ManualPin& m : _manual)
+        {
+            if (m.family < 0)
+            {
+                continue;
+            }
+            const QVector<MirrorChannel::AutoPinTarget> fam = _familyTargets.value(m.family);
+            if (!m.waiting)
+            {
+                if (!m.knownSet)
+                {
+                    m.known.clear();
+                    for (const MirrorChannel::AutoPinTarget& t : fam)
+                    {
+                        m.known.insert(t.key.entity);
+                    }
+                    m.known.insert(m.key.entity);
+                    m.knownSet = true;
+                }
+                continue;
+            }
+            const MirrorChannel::AutoPinTarget* best = nullptr;
+            for (const MirrorChannel::AutoPinTarget& t : fam)
+            {
+                if (!m.known.contains(t.key.entity) && (!best || t.key.entity > best->key.entity))
+                {
+                    best = &t;
+                }
+            }
+            if (!best)
+            {
+                continue;
+            }
+            m.key.entity = best->key.entity;
+            m.key.component = best->key.component;
+            m.label = best->entityLabel;
+            m.waiting = false;
+            m.known.clear();
+            for (const MirrorChannel::AutoPinTarget& t : fam)
+            {
+                m.known.insert(t.key.entity);
+            }
+            m.knownSet = true;
+            changed = true;
+        }
+        if (!changed)
+        {
+            return false;
+        }
+        // Two pins may have landed on the same field: keep the first.
+        for (int i = 0; i < _manual.size(); ++i)
+        {
+            for (int j = _manual.size() - 1; j > i; --j)
+            {
+                if (!_manual[i].waiting && !_manual[j].waiting && _manual[i].key == _manual[j].key)
+                {
+                    _manual.removeAt(j);
+                }
+            }
+        }
+        _pushPins();
+        _pushRules();
+        return true;
     }
 
     // ── Pin list file ────────────────────────────────────────────────────────────
@@ -685,10 +930,21 @@ namespace rpe
             {
                 line.remove(0, 1); // a byte order mark (Notepad may write one)
             }
-            const int hash = line.indexOf(QLatin1Char('#'));
-            if (hash >= 0)
+            // A comment: '#' at the start, or after a space and followed by a space
+            // (or the end) — so "Engine #1" stays a name.
+            for (int c = 0; c < line.size(); ++c)
             {
-                line.truncate(hash);
+                if (line[c] != QLatin1Char('#'))
+                {
+                    continue;
+                }
+                const bool atStart = line.left(c).trimmed().isEmpty();
+                const bool spaced = c > 0 && line[c - 1].isSpace() && (c + 1 == line.size() || line[c + 1].isSpace());
+                if (atStart || spaced)
+                {
+                    line.truncate(c);
+                    break;
+                }
             }
             line = line.trimmed(); // also the '\r' of a CRLF file
             if (line.isEmpty())
@@ -708,26 +964,119 @@ namespace rpe
             e.line = i + 1;
             e.text = line;
             e.group = group;
-            const int dot = line.indexOf(QLatin1Char('.'));
+            const QStringList parts = line.split(QLatin1Char('|'));
+            const QString target = parts[0].trimmed();
+            const int dot = target.indexOf(QLatin1Char('.'));
             if (dot > 0)
             {
-                e.component = line.left(dot).trimmed();
-                e.field = line.mid(dot + 1).trimmed();
+                e.component = target.left(dot).trimmed();
+                e.field = target.mid(dot + 1).trimmed();
             }
-            e.valid = !e.component.isEmpty() && !e.field.isEmpty();
+            const bool spaces = std::any_of(target.cbegin(), target.cend(), [](QChar ch) { return ch.isSpace(); });
+            if (e.component.isEmpty() || e.field.isEmpty() || spaces)
+            {
+                e.error = tr("not Component.field");
+            }
+            else if (parts.size() > 3)
+            {
+                e.error = tr("too many '|' columns");
+            }
+            if (parts.size() > 1)
+            {
+                e.name = parts[1].trimmed();
+            }
+            if (e.error.isEmpty() && parts.size() > 2)
+            {
+                // "min=0 max=100" — spaces around '=' allowed, a decimal comma too.
+                QString opts = parts[2];
+                for (int k = opts.indexOf(QLatin1Char('=')); k >= 0; k = opts.indexOf(QLatin1Char('='), k + 1))
+                {
+                    while (k > 0 && opts[k - 1].isSpace())
+                    {
+                        opts.remove(--k, 1);
+                    }
+                    while (k + 1 < opts.size() && opts[k + 1].isSpace())
+                    {
+                        opts.remove(k + 1, 1);
+                    }
+                }
+                for (const QString& tok : opts.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+                {
+                    const int eq = tok.indexOf(QLatin1Char('='));
+                    const QString key = eq > 0 ? tok.left(eq).trimmed().toLower() : QString();
+                    QString value = eq > 0 ? tok.mid(eq + 1).trimmed() : QString();
+                    value.replace(QLatin1Char(','), QLatin1Char('.'));
+                    bool ok = false;
+                    const double v = QLocale::c().toDouble(value, &ok);
+                    if (key.isEmpty() || !ok)
+                    {
+                        e.error = tr("can't read \"%1\" (write min=0 max=100)").arg(tok.trimmed());
+                        break;
+                    }
+                    if (key == QLatin1String("min"))
+                    {
+                        e.min = v;
+                    }
+                    else if (key == QLatin1String("max"))
+                    {
+                        e.max = v;
+                    }
+                    else if (key == QLatin1String("step"))
+                    {
+                        e.step = v;
+                    }
+                    else if (key == QLatin1String("decimals"))
+                    {
+                        e.decimals = std::clamp(int(v), 0, 15);
+                    }
+                    else
+                    {
+                        e.error = tr("unknown \"%1\" (min, max, step or decimals)").arg(key);
+                        break;
+                    }
+                }
+                if (e.error.isEmpty() && e.min && e.max && *e.min > *e.max)
+                {
+                    e.error = tr("min is above max");
+                }
+            }
+            e.valid = e.error.isEmpty();
             out.entries.append(e);
         }
         return out;
     }
 
+    QString PinnedPropertiesWidget::pinListLine(const QString& component, const QString& path)
+    {
+        return scopedLeaf(component) + QLatin1Char('.') + path;
+    }
+
     void PinnedPropertiesWidget::setPinListFile(const QString& path)
     {
+        _defaultPinListPath = path.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(path));
+        _usePinListPath();
+    }
+
+    void PinnedPropertiesWidget::setUserPinListFile(const QString& path)
+    {
         const QString clean = path.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(path));
-        if (clean == _pinListPath)
+        if (clean == _userPinListPath)
         {
             return;
         }
-        _pinListPath = clean;
+        _userPinListPath = clean;
+        _scheduleSave();
+        _usePinListPath();
+    }
+
+    void PinnedPropertiesWidget::_usePinListPath()
+    {
+        const QString path = _userPinListPath.isEmpty() ? _defaultPinListPath : _userPinListPath;
+        if (path == _pinListPath)
+        {
+            return;
+        }
+        _pinListPath = path;
         if (!_watcher->files().isEmpty())
         {
             _watcher->removePaths(_watcher->files());
@@ -737,6 +1086,7 @@ namespace rpe
             _watcher->removePaths(_watcher->directories());
         }
         reloadPinList();
+        emit pinListChanged();
     }
 
     void PinnedPropertiesWidget::_watchPinListFile()
@@ -828,19 +1178,10 @@ namespace rpe
             }
             _autoTargets = kept;
             _pushRules();
-            _syncRows();
         }
+        _syncRows(); // names, groups or limits may have changed too
         _updateFooter();
         emit pinListChanged();
-    }
-
-    void PinnedPropertiesWidget::_pushRules()
-    {
-        if (_channel)
-        {
-            _channel->setAutoPins(_rules);
-            _targetsPending = true; // the "not found" lines wait for its answer
-        }
     }
 
     QVector<PinnedPropertiesWidget::PinListEntry> PinnedPropertiesWidget::unmatchedPinListLines() const
@@ -868,31 +1209,41 @@ namespace rpe
 
     void PinnedPropertiesWidget::_updateFooter()
     {
-        if (_pinListPath.isEmpty())
+        QStringList text;
+        QStringList tip;
+        if (!_pinListPath.isEmpty())
+        {
+            tip << QDir::toNativeSeparators(_pinListPath);
+            if (!_pinListFileOk)
+            {
+                text << tr("Pin list file not found");
+            }
+            else
+            {
+                const QVector<PinListEntry> missing = unmatchedPinListLines();
+                if (!missing.isEmpty())
+                {
+                    text << (missing.size() == 1 ? tr("1 line not found") : tr("%1 lines not found").arg(missing.size()));
+                }
+                for (const PinListEntry& e : missing)
+                {
+                    tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
+                                    : tr("Line %1: %2  (%3)").arg(e.line).arg(e.text, e.error));
+                }
+            }
+        }
+        const int waiting = waitingPinCount();
+        if (waiting > 0)
+        {
+            text << (waiting == 1 ? tr("1 session pin waiting for its entity") : tr("%1 session pins waiting for their entity").arg(waiting));
+            tip << tr("A session pin whose entity was deleted moves to the next entity created with the same kind of component.");
+        }
+        if (text.isEmpty())
         {
             _footer->hide();
             return;
         }
-        if (!_pinListFileOk)
-        {
-            _footer->setText(tr("Pin list file not found"));
-            _footer->setToolTip(QDir::toNativeSeparators(_pinListPath));
-            _footer->show();
-            return;
-        }
-        const QVector<PinListEntry> missing = unmatchedPinListLines();
-        if (missing.isEmpty())
-        {
-            _footer->hide();
-            return;
-        }
-        _footer->setText(missing.size() == 1 ? tr("1 line not found") : tr("%1 lines not found").arg(missing.size()));
-        QStringList tip { QDir::toNativeSeparators(_pinListPath) };
-        for (const PinListEntry& e : missing)
-        {
-            tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
-                            : tr("Line %1: %2  (not Component.field)").arg(e.line).arg(e.text));
-        }
+        _footer->setText(text.join(QStringLiteral(" \u00b7 ")));
         _footer->setToolTip(tip.join(QLatin1Char('\n')));
         _footer->show();
     }
@@ -916,6 +1267,35 @@ namespace rpe
         return out;
     }
 
+    void PinnedPropertiesWidget::_showFileMenu()
+    {
+        QMenu menu(this);
+        QAction* open = menu.addAction(tr("Open in editor"));
+        open->setEnabled(QFileInfo::exists(_pinListPath));
+        connect(open, &QAction::triggered, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(_pinListPath)); });
+        connect(menu.addAction(tr("Choose file\u2026")), &QAction::triggered, this, [this] {
+            const QString start = _pinListPath.isEmpty() ? QString() : QFileInfo(_pinListPath).absolutePath();
+            const QString f = QFileDialog::getOpenFileName(this, tr("Choose pin list file"), start,
+                                                           tr("Pin list (*.txt);;All files (*)"));
+            if (!f.isEmpty())
+            {
+                setUserPinListFile(f);
+            }
+        });
+        QAction* reload = menu.addAction(tr("Reload"));
+        reload->setEnabled(!_pinListPath.isEmpty());
+        connect(reload, &QAction::triggered, this, &PinnedPropertiesWidget::reloadPinList);
+        QAction* def = menu.addAction(tr("Use default"));
+        def->setEnabled(!_userPinListPath.isEmpty());
+        def->setToolTip(_defaultPinListPath.isEmpty() ? tr("No file") : QDir::toNativeSeparators(_defaultPinListPath));
+        connect(def, &QAction::triggered, this, [this] { setUserPinListFile(QString()); });
+        menu.addSeparator();
+        QAction* where = menu.addAction(_pinListPath.isEmpty() ? tr("No pin list file") : QDir::toNativeSeparators(_pinListPath));
+        where->setEnabled(false);
+        menu.setToolTipsVisible(true);
+        menu.exec(_fileButton->mapToGlobal(QPoint(0, _fileButton->height())));
+    }
+
     // ── Rows ─────────────────────────────────────────────────────────────────────
 
     void PinnedPropertiesWidget::_initRow(Row& row) const
@@ -935,6 +1315,7 @@ namespace rpe
         // property, one marked read-only, or a locked type stays non-editable here
         // too — otherwise the watch list would be the back door around it.
         row.readOnly = row.key.rawId != 0 ? QString() : readOnlyReason(root, row.key.path);
+        readLeafMetadata(row.key, row);
         row.text = placeholderText(); // until the first value lands
         // A whole array / struct (when its declared type says so now; else the
         // first value will).
@@ -961,22 +1342,35 @@ namespace rpe
     void PinnedPropertiesWidget::_syncRows()
     {
         QHash<QString, Row> next;
-        // Pins added by hand.
-        for (int i = 0; i < _manual.size(); ++i)
+        const auto clearFileAttrs = [](Row& r) {
+            r.rule = -1;
+            r.line = 0;
+            r.group.clear();
+            r.name.clear();
+            r.min = r.max = r.step = std::nullopt;
+            r.decimals = std::nullopt;
+        };
+        // Session pins (not the ones waiting for a replacement).
+        for (const ManualPin& m : _manual)
         {
-            const QString k = _key(_manual[i].key);
+            if (m.waiting)
+            {
+                continue;
+            }
+            const QString k = _key(m.key);
             Row r = _rows.value(k);
             if (!_rows.contains(k))
             {
-                r.key = _manual[i].key;
+                r.key = m.key;
                 _initRow(r);
             }
-            r.entityLabel = _manual[i].label;
-            r.manualOrder = i;
-            r.rule = -1;
+            r.entityLabel = m.label;
+            r.manualOrder = m.order;
+            clearFileAttrs(r);
             next.insert(k, r);
         }
-        // Auto-pin targets (a field pinned both ways shows once, as the rule's).
+        // The pin list file's targets (a field pinned both ways shows once, as the
+        // file's), with the name, group and limits of the field's first line.
         for (const MirrorChannel::AutoPinTarget& t : _autoTargets)
         {
             const QString k = _key(t.key);
@@ -994,6 +1388,18 @@ namespace rpe
             }
             it->entityLabel = t.entityLabel;
             it->rule = t.rule;
+            const int entry = _entryRule.indexOf(t.rule);
+            if (entry >= 0)
+            {
+                const PinListEntry& e = _pinList.entries[entry];
+                it->line = e.line;
+                it->group = e.group;
+                it->name = e.name;
+                it->min = e.min;
+                it->max = e.max;
+                it->step = e.step;
+                it->decimals = e.decimals;
+            }
         }
 
         bool changed = next.size() != _rows.size();
@@ -1001,7 +1407,8 @@ namespace rpe
         {
             const auto old = _rows.constFind(it.key());
             changed = old == _rows.constEnd() || old->rule != it->rule || old->manualOrder != it->manualOrder
-                || old->entityLabel != it->entityLabel;
+                || old->entityLabel != it->entityLabel || old->line != it->line || old->group != it->group
+                || old->name != it->name || old->min != it->min || old->max != it->max || old->key.rawId != it->key.rawId;
         }
         {
             TypeUseScope scope;
@@ -1091,6 +1498,28 @@ namespace rpe
             tip = tr("Not there right now \u2014 an index past the end, or a key that's gone. "
                      "It shows again when it's back.");
         }
+        // Outside its min / max (the pin list file's, else the RTTR hints): red.
+        QBrush fg;
+        const std::optional<double> lo = row.effMin();
+        const std::optional<double> hi = row.effMax();
+        if (!row.missing && !row.whole && (lo || hi))
+        {
+            const rttr::variant v = _lastValues.value(k);
+            if (v.is_valid() && TypeRenderer::rawType(v.get_type()).is_arithmetic())
+            {
+                bool ok = false;
+                const double d = v.to_double(&ok);
+                if (ok && ((lo && d < *lo) || (hi && d > *hi)))
+                {
+                    fg = QBrush(QColor(0xE5, 0x48, 0x4D));
+                    const QString range = QStringLiteral("%1 \u2026 %2")
+                                              .arg(lo ? QString::number(*lo) : QStringLiteral("\u2212\u221e"),
+                                                   hi ? QString::number(*hi) : QStringLiteral("\u221e"));
+                    tip = tr("Out of range (%1)").arg(range) + (tip.isEmpty() ? QString() : QLatin1Char('\n') + tip);
+                }
+            }
+        }
+        item->setForeground(col, fg);
         item->setToolTip(col, tip);
         // Editability is decided per cell by the delegate; the item flag mirrors it
         // (side by side: it only has to allow it for at least one cell).
@@ -1139,18 +1568,25 @@ namespace rpe
         _tree->clear();
         _cells.clear();
 
-        // Order: a rule's rows by the rule's place in the list; hand-made pins after
-        // them, in the order they were pinned. A component group sits where its
-        // first row would; entities by name.
+        // Order: the file's rows in file order (a line's rows where its first line
+        // is), the session pins after them in pinning order. Groups: the file's
+        // [Title]s where they first come; rows with no group before them; the
+        // Session group last. Entities by name.
         const auto sortKey = [](const Row& r) { return r.rule >= 0 ? r.rule : 1000000 + r.manualOrder; };
+        const auto groupOf = [](const Row& r) { return r.rule >= 0 ? r.group : kSessionGroup; };
+        // One line of the list per file line (whatever component version each
+        // entity has), or per session pin's component + path.
+        const auto slotOf = [](const Row& r) {
+            return r.rule >= 0 ? QStringLiteral("r%1").arg(r.rule) : QStringLiteral("s|%1|%2").arg(r.key.component, r.key.path);
+        };
+        const auto groupTitle = [this](const QString& g) { return g == kSessionGroup ? tr("Session") : g; };
         std::map<QPair<QString, qulonglong>, QVector<const Row*>, bool (*)(const QPair<QString, qulonglong>&, const QPair<QString, qulonglong>&)>
             byEntity(entityLess);
         for (const Row& r : _rows)
         {
             byEntity[{ r.entityLabel, r.key.entity }].append(&r);
         }
-        // Rows of one entity → component groups in order, each with its rows in order.
-        using Group = QPair<QString, QVector<const Row*>>; // component key, rows
+        using Group = QPair<QString, QVector<const Row*>>; // group key, rows
         const auto groupRows = [&](QVector<const Row*> rows) {
             std::stable_sort(rows.begin(), rows.end(), [&](const Row* a, const Row* b) {
                 return sortKey(*a) != sortKey(*b) ? sortKey(*a) < sortKey(*b) : a->key.path < b->key.path;
@@ -1158,16 +1594,22 @@ namespace rpe
             QVector<Group> groups;
             for (const Row* r : rows)
             {
-                auto g = std::find_if(groups.begin(), groups.end(), [&](const Group& x) { return x.first == r->key.component; });
-                if (g == groups.end())
+                const QString g = groupOf(*r);
+                auto it = std::find_if(groups.begin(), groups.end(), [&](const Group& x) { return x.first == g; });
+                if (it == groups.end())
                 {
-                    groups.append({ r->key.component, { r } });
+                    groups.append({ g, { r } });
                 }
                 else
                 {
-                    g->second.append(r);
+                    it->second.append(r);
                 }
             }
+            // No group first, Session last; the rest in the order they came.
+            std::stable_sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) {
+                const auto rank = [](const QString& g) { return g.isEmpty() ? 0 : (g == kSessionGroup ? 2 : 1); };
+                return rank(a.first) < rank(b.first);
+            });
             return groups;
         };
         const auto makeGroup = [&](QTreeWidgetItem* parent, int kind, const QString& text, const QString& tip,
@@ -1182,17 +1624,28 @@ namespace rpe
             it->setFirstColumnSpanned(true);
             return it;
         };
-        // A row from the pin list file says where in the file it comes from.
-        const auto ruleNote = [&](int rule) {
-            const int i = rule >= 0 ? _entryRule.indexOf(rule) : -1;
-            return i >= 0 ? QStringLiteral("\n") + tr("From the pin list file, line %1").arg(_pinList.entries[i].line) : QString();
+        // The field's tooltip: which entity / component / path, and where in the
+        // pin list file it comes from.
+        const auto fieldTip = [&](const Row& r, bool withEntity) {
+            QString tip = withEntity ? QStringLiteral("#%1  %2.%3").arg(r.key.entity).arg(r.key.component, r.key.path)
+                                     : QStringLiteral("%1.%2").arg(r.key.component, r.key.path);
+            if (r.rule >= 0 && r.line > 0)
+            {
+                tip += QLatin1Char('\n') + tr("From the pin list file, line %1").arg(r.line);
+            }
+            else if (r.manualOrder >= 0)
+            {
+                tip += QLatin1Char('\n') + tr("Session pin (until the app closes)");
+            }
+            return tip;
         };
-        const auto makeField = [&](QTreeWidgetItem* parent, const Row& r) {
-            auto* it = new QTreeWidgetItem(parent);
-            it->setText(0, r.field);
-            it->setToolTip(0, QStringLiteral("#%1  %2.%3").arg(r.key.entity).arg(r.key.component, r.key.path) + ruleNote(r.rule));
+        const auto makeField = [&](QTreeWidgetItem* parent, const Row& r, bool withEntity) {
+            auto* it = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(_tree);
+            it->setText(0, r.label());
+            it->setToolTip(0, fieldTip(r, withEntity));
             it->setData(0, PinKindRole, FieldRow);
             it->setData(0, PinRuleRole, r.rule >= 0);
+            it->setData(0, PinPropRole, r.compLabel + QLatin1Char('.') + r.field);
             it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
             return it;
         };
@@ -1214,18 +1667,22 @@ namespace rpe
                                         QStringLiteral("e|") + label, QStringLiteral("#%1").arg(e->first.second));
                 for (const Group& g : groupRows(e->second))
                 {
-                    auto* cItem = makeGroup(eItem, ComponentGroup, g.second.first()->compLabel, g.first,
-                                            QStringLiteral("c|%1|%2").arg(label, g.first), QString());
+                    QTreeWidgetItem* parent = eItem;
+                    if (!g.first.isEmpty())
+                    {
+                        parent = makeGroup(eItem, ComponentGroup, groupTitle(g.first), groupTitle(g.first),
+                                           QStringLiteral("g|%1|%2").arg(label, g.first), QString());
+                    }
                     for (const Row* r : g.second)
                     {
-                        placeValue(makeField(cItem, *r), 1, *r);
+                        placeValue(makeField(parent, *r, true), 1, *r);
                     }
                 }
             }
         }
         else
         {
-            // One value column per entity; one row per (component, field).
+            // One value column per entity; one row per file line / session field.
             QVector<QPair<QString, qulonglong>> entities;
             QVector<const Row*> all;
             for (auto e = byEntity.cbegin(); e != byEntity.cend(); ++e)
@@ -1244,29 +1701,42 @@ namespace rpe
             {
                 _tree->headerItem()->setToolTip(i + 1, QStringLiteral("%1  #%2").arg(entities[i].first).arg(entities[i].second));
             }
-            // Distinct (component, path) in order; the first row seen names it.
             for (const Group& g : groupRows(all))
             {
-                auto* cItem = makeGroup(nullptr, ComponentGroup, g.second.first()->compLabel, g.first,
-                                        QStringLiteral("c||") + g.first, QString());
-                QVector<QString> paths;
+                QTreeWidgetItem* parent = nullptr;
+                if (!g.first.isEmpty())
+                {
+                    parent = makeGroup(nullptr, ComponentGroup, groupTitle(g.first), groupTitle(g.first),
+                                       QStringLiteral("g||") + g.first, QString());
+                }
+                QVector<QString> lineKeys;
+                QHash<QString, QHash<qulonglong, const Row*>> bySlot;
                 for (const Row* r : g.second)
                 {
-                    if (!paths.contains(r->key.path))
+                    const QString s = slotOf(*r);
+                    if (!bySlot.contains(s))
                     {
-                        paths.append(r->key.path);
+                        lineKeys.append(s);
                     }
+                    bySlot[s].insert(r->key.entity, r);
                 }
-                for (const QString& path : paths)
+                for (const QString& s : lineKeys)
                 {
-                    const Row* first = *std::find_if(g.second.cbegin(), g.second.cend(), [&](const Row* r) { return r->key.path == path; });
-                    QTreeWidgetItem* fItem = makeField(cItem, *first);
-                    fItem->setToolTip(0, QStringLiteral("%1.%2").arg(g.first, path) + ruleNote(first->rule));
+                    const QHash<qulonglong, const Row*>& cells = bySlot[s];
+                    const Row* first = nullptr;
+                    for (const auto& e : entities)
+                    {
+                        if (const Row* r = cells.value(e.second))
+                        {
+                            first = r;
+                            break;
+                        }
+                    }
+                    QTreeWidgetItem* fItem = makeField(parent, *first, false);
                     bool anyRule = false;
                     for (int i = 0; i < entities.size(); ++i)
                     {
-                        const auto r = _rows.constFind(_key({ entities[i].second, g.first, path, 0 }));
-                        if (r != _rows.constEnd())
+                        if (const Row* r = cells.value(entities[i].second))
                         {
                             placeValue(fItem, i + 1, *r);
                             anyRule = anyRule || r->rule >= 0;
@@ -1360,18 +1830,46 @@ namespace rpe
         {
             return;
         }
-        // Drop hand-made pins whose target no longer exists — the entity was
-        // destroyed or the component removed from it. (Auto-pin targets go by
-        // themselves: the rules stop resolving to them.)
+        // A session pin whose target is gone — the entity was destroyed or the
+        // component removed — waits for a replacement entity (a pair pin can't
+        // follow: it goes). The file's rows go by themselves: the lines stop
+        // resolving to them.
+        bool pinsChanged = false;
         for (const auto& k : _channel->pollDeadPins())
         {
-            unpin(k.entity, k.component, k.path);
+            for (int i = 0; i < _manual.size(); ++i)
+            {
+                if (_manual[i].waiting || !(_manual[i].key == k))
+                {
+                    continue;
+                }
+                if (_manual[i].family >= 0)
+                {
+                    _manual[i].waiting = true;
+                }
+                else
+                {
+                    _manual.removeAt(i);
+                }
+                pinsChanged = true;
+                break;
+            }
+        }
+        if (pinsChanged)
+        {
+            _pushPins();
+            _pushRules(); // a fresh answer: who has the component now
         }
         QVector<MirrorChannel::AutoPinTarget> targets;
-        if (_channel->pollAutoPinTargets(targets))
+        quint64 generation = 0;
+        if (_channel->pollAutoPinTargets(targets, &generation) && generation == _rulesGeneration)
         {
-            _autoTargets = targets;
-            _targetsPending = false;
+            _takeTargets(targets);
+            _followReplacements();
+            pinsChanged = true;
+        }
+        if (pinsChanged)
+        {
             _syncRows();
             _updateFooter();
         }
@@ -1461,21 +1959,30 @@ namespace rpe
         if (row)
         {
             const Row r = *row; // the menu may change _rows
+            const QString name = r.label();
             connect(menu.addAction(tr("Copy value")), &QAction::triggered, this, [r] { QApplication::clipboard()->setText(r.text); });
+            connect(menu.addAction(tr("Copy name")), &QAction::triggered, this, [name] { QApplication::clipboard()->setText(name); });
+            connect(menu.addAction(tr("Copy \"name = value\"")), &QAction::triggered, this,
+                    [name, r] { QApplication::clipboard()->setText(name + QStringLiteral(" = ") + r.text); });
+            menu.addSeparator();
             // A row from the pin list file goes away by deleting its line there.
             if (r.rule < 0)
             {
-                menu.addSeparator();
                 connect(menu.addAction(tr("Unpin")), &QAction::triggered, this, [this, r] {
                     unpin(r.key.entity, r.key.component, r.key.path);
+                });
+            }
+            if (r.key.rawId == 0)
+            {
+                connect(menu.addAction(tr("Copy line for pin list")), &QAction::triggered, this, [r] {
+                    QApplication::clipboard()->setText(pinListLine(r.key.component, r.key.path));
                 });
             }
         }
         if (!_manual.isEmpty())
         {
             menu.addSeparator();
-            connect(menu.addAction(tr("Unpin all (the pin list file's rows stay)")), &QAction::triggered, this,
-                    &PinnedPropertiesWidget::clearPins);
+            connect(menu.addAction(tr("Unpin all session pins")), &QAction::triggered, this, &PinnedPropertiesWidget::clearPins);
         }
         if (menu.isEmpty())
         {
@@ -1567,6 +2074,7 @@ namespace rpe
         o.insert(QStringLiteral("viewMode"), viewModeName(_mode));
         o.insert(QStringLiteral("propertyColumn"), _split[0]);
         o.insert(QStringLiteral("propertyColumnSideBySide"), _split[1]);
+        o.insert(QStringLiteral("pinListFile"), _userPinListPath);
         return QJsonDocument(o).toJson(QJsonDocument::Compact);
     }
 
@@ -1586,6 +2094,11 @@ namespace rpe
         const QJsonObject o = doc.object();
         _split[0] = std::clamp(o.value(QStringLiteral("propertyColumn")).toDouble(_split[0]), 0.1, 0.9);
         _split[1] = std::clamp(o.value(QStringLiteral("propertyColumnSideBySide")).toDouble(_split[1]), 0.1, 0.9);
+        if (o.contains(QStringLiteral("pinListFile")))
+        {
+            _userPinListPath = o.value(QStringLiteral("pinListFile")).toString();
+            _usePinListPath();
+        }
         const QString mode = o.value(QStringLiteral("viewMode")).toString();
         if (!mode.isEmpty())
         {
@@ -1609,6 +2122,8 @@ namespace rpe
         s.beginGroup(_settingsGroup);
         _split[0] = std::clamp(s.value(QStringLiteral("propertyColumn"), _split[0]).toDouble(), 0.1, 0.9);
         _split[1] = std::clamp(s.value(QStringLiteral("propertyColumnSideBySide"), _split[1]).toDouble(), 0.1, 0.9);
+        // A file chosen in the widget ("Choose file…") wins over the host's.
+        _userPinListPath = s.value(QStringLiteral("pinListFile")).toString();
         const QString mode = s.value(QStringLiteral("viewMode")).toString();
         if (!mode.isEmpty())
         {
@@ -1618,6 +2133,7 @@ namespace rpe
             _mode = m;
         }
         s.endGroup();
+        _usePinListPath();
         _rebuildView();
     }
 
@@ -1634,6 +2150,14 @@ namespace rpe
         s.setValue(QStringLiteral("viewMode"), viewModeName(_mode));
         s.setValue(QStringLiteral("propertyColumn"), _split[0]);
         s.setValue(QStringLiteral("propertyColumnSideBySide"), _split[1]);
+        if (_userPinListPath.isEmpty())
+        {
+            s.remove(QStringLiteral("pinListFile"));
+        }
+        else
+        {
+            s.setValue(QStringLiteral("pinListFile"), _userPinListPath);
+        }
         s.endGroup();
         s.sync();
         if (s.status() != QSettings::NoError && !_saveWarned)

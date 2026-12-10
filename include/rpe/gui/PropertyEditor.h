@@ -82,27 +82,21 @@ namespace rpe
         }
 
         // ── Pinning (watch list) ─────────────────────────────────────────────────
-        // When enabled, the context menu offers "Pin to watch list" / "Unpin" and
-        // emits pinRequested/unpinRequested — the host (EntityComponentBrowser +
-        // PinnedPropertiesWidget) does the actual pinning. Off by default.
+        // When enabled, the context menu offers "Pin" / "Unpin" and "Copy line for
+        // pin list", and emits pinRequested / unpinRequested / copyPinLineRequested —
+        // the host (EntityComponentBrowser + PinnedPropertiesWidget) does the actual
+        // work. Off by default.
         void setPinningEnabled(bool on)
         {
             _pinningEnabled = on;
         }
         // Tint these paths as pinned in the tree (see PropertyModel::setPinnedPaths).
         void setPinnedPaths(const QSet<QString>& paths);
-        // Of those, the ones an auto-pin rule pins (every entity): their menu offers
-        // "Remove auto-pin" instead of "Unpin". With pinning enabled the menu also
-        // offers "Pin on every entity (auto-pin)" → autoPinRequested. With auto-pinning
-        // disabled (EntityComponentBrowser: the rules come from the pin list file)
-        // these paths offer neither pin nor unpin.
-        void setAutoPinnedPaths(const QSet<QString>& paths)
+        // Of those, the ones a list kept elsewhere pins (the pin list file): their
+        // menu offers neither Pin nor Unpin — they go away by editing that list.
+        void setListPinnedPaths(const QSet<QString>& paths)
         {
-            _autoPinnedPaths = paths;
-        }
-        void setAutoPinningEnabled(bool on)
-        {
-            _autoPinningEnabled = on;
+            _listPinnedPaths = paths;
         }
 
         // ── Chrome ───────────────────────────────────────────────────────────────
@@ -175,9 +169,8 @@ namespace rpe
         // Pin/unpin requests from the context menu (only when pinning is enabled).
         void pinRequested(const QString& path);
         void unpinRequested(const QString& path);
-        // Auto-pin (rule: this field on every entity) requests from the context menu.
-        void autoPinRequested(const QString& path);
-        void autoUnpinRequested(const QString& path);
+        // "Copy line for pin list": the host puts "Component.field" on the clipboard.
+        void copyPinLineRequested(const QString& path);
         // The bound type was released — a plugin is unloading (see
         // rpe/core/TypeRelease.h) — and the editor unbound itself. Rebind once the
         // type is registered again (EntityComponentBrowser does this by itself).
@@ -236,8 +229,7 @@ namespace rpe
         // of leaving a silent blank (see _updateEmptyHint).
         QLabel* _emptyHint = nullptr;
         bool _pinningEnabled = false;
-        bool _autoPinningEnabled = true; // the auto-pin entries, when pinning is enabled
-        QSet<QString> _autoPinnedPaths;
+        QSet<QString> _listPinnedPaths;
     };
 
 } // namespace rpe

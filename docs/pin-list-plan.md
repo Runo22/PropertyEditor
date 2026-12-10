@@ -1,7 +1,9 @@
-# Pin list redesign — agreed plan (not implemented yet)
+# Pin list redesign — agreed plan
 
-Status: **design agreed with the user on 2026-12-10. Step 1 done and tested on
-Windows; steps 2–7 not started.**
+Status: **design agreed with the user on 2026-12-10. Steps 1–7 implemented and
+tested on Windows the same day** (plus display names and limits in the file,
+see "Added after the plan"). What's left: trying it in the real app.
+The user-facing description is [pinned-properties.md](pinned-properties.md).
 Work on it on the user's Windows machine (real app, MSVC, real plugin swap); see
 "Windows notes" at the end.
 
@@ -154,13 +156,8 @@ Unfreeze all              (was "Reset All"; also the toolbar's "Reset" button)
 
 ## 5. Cleanup that comes with it
 
-- **No real project or model names** (e.g. "Hurjet") in examples, docs, tests,
-  screenshots or UI text. They are currently in:
-  - `docs/pinned-properties.md`
-  - `include/rpe/ecs/MirrorChannel.h`
-  - `src/ecs/PinnedPropertiesWidget.cpp` (dialog hint)
-  - `test/auto_pin_test.cpp`
-  - `test/pinned_shot.cpp`
+- **No real project or model names** (e.g. aircraft model names) in examples,
+  docs, tests, screenshots or UI text. Removed from all of them.
 - **Docs and tests:**
   - Update `docs/pinned-properties.md`.
   - Rewrite the persistence tests: the file and its path are kept, not rules.
@@ -168,19 +165,31 @@ Unfreeze all              (was "Reset All"; also the toolbar's "Reset" button)
     matching (letters and digits changing) and the session pin following a
     replacement entity.
 
-## Suggested steps (confirm each with the user, show screenshots)
+## Added after the plan (agreed 2026-12-10)
+
+- **Display name and limits in the file:** `Component.field | Display name |
+  min=… max=… step=… decimals=…`. Both columns optional. The editor keeps to
+  the limits; a live value outside min/max shows red. A decimal comma works.
+- **RTTR metadata as fallback:** `rpe::hint::Label / Min / Max / Step /
+  Decimals` on the property are used where the line says nothing (the user
+  has none today, may add them later). The file wins.
+- **`#` comments** only at a line start or after a space and followed by a
+  space, so `Engine #1` can be a name.
+
+## Steps (all done)
 
 1. File format and parser, `setPinListFile`, live reload, not-found footer.
    Remove the dialog and JSON. **Done.**
    The grid's "Pin on every entity" / "Remove auto-pin" entries are switched
    off by `EntityComponentBrowser`; a field the file shows offers no pin entry.
-2. Similar-name matching in `_resolveAutoPins`.
-3. Group headers and order in both views.
-4. Session pins with replacement-following.
-5. Menu cleanup, plus "Copy line for pin list".
+2. Similar-name matching in `_resolveAutoPins`. **Done.**
+3. Group headers and order in both views. **Done.**
+4. Session pins with replacement-following. **Done** (watch-only "family"
+   rules; rule lists carry a generation so stale answers are ignored).
+5. Menu cleanup, plus "Copy line for pin list". **Done.**
 6. The `Settings::pinListFile` hook, the "⋯" menu, and QSettings for the
-   chosen path.
-7. Docs, tests and screenshots; remove the real model names.
+   chosen path. **Done.**
+7. Docs, tests and screenshots; remove the real model names. **Done.**
 
 ## Windows notes
 
@@ -190,7 +199,5 @@ Unfreeze all              (was "Reset All"; also the toolbar's "Reset" button)
 - **Tests:** every `rpe_*.exe` except `*_shot` and `rpe_demo`. Run them with
   `QT_QPA_PLATFORM=offscreen` (the qoffscreen plugin ships with Qt5). Expect
   80/80. Tests point QSettings at a temp directory; keep it that way.
-- **Real-app check:**
-  - Auto-pin persistence (not yet confirmed on Windows; see STATUS.md).
-  - The plugin swap: remove one plane and insert another, and check that file
-    pins and session pins follow.
+- **Real-app check (still to do):** the plugin swap — remove one plane and
+  insert another, and check that file pins and session pins follow.

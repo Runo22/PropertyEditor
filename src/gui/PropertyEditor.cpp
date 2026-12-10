@@ -319,12 +319,11 @@ namespace rpe
         });
 
         _resetBtn = new QToolButton(_toolbar);
-        _resetBtn->setText(tr("Reset"));
+        _resetBtn->setText(tr("Unfreeze all"));
         // Shown only while something is frozen; hidden, it takes no room — the
-        // filter box gets the width and gives it back when Reset appears.
-        // Spell out what "Reset" does, since the short label can read like "reset to
-        // defaults": it only releases FROZEN values and resumes live updates — it does
-        // not change any value in the world.
+        // filter box gets the width and gives it back when it appears. It only
+        // releases FROZEN values and resumes live updates — it does not change any
+        // value in the world.
         _resetBtn->setToolTip(tr("Release frozen values and resume live updates.\n"
                                  "Does not modify the world (only editing a value does)."));
         tb->addWidget(_resetBtn);
@@ -1088,11 +1087,11 @@ namespace rpe
         {
             if (!hasLocalEdit)
             {
-                connect(menu.addAction(tr("Local edit (freeze live value)")), &QAction::triggered, this, [this, path] { _model->beginLocalEdit(path); });
+                connect(menu.addAction(tr("Freeze value")), &QAction::triggered, this, [this, path] { _model->beginLocalEdit(path); });
             }
             else
             {
-                connect(menu.addAction(tr("Reset to live")), &QAction::triggered, this, [this, path] { _model->resetNode(path); });
+                connect(menu.addAction(tr("Back to live value")), &QAction::triggered, this, [this, path] { _model->resetNode(path); });
             }
             menu.addSeparator();
         }
@@ -1103,35 +1102,25 @@ namespace rpe
             // A named element is pinned by its NAME, so the pin follows it when the
             // array is reordered or resized (rpe/core/NamedElement.h).
             const QString pinPath = srcIdx.data(StablePathRole).toString();
-            const QString autoPinned = _autoPinnedPaths.contains(pinPath) ? pinPath : (_autoPinnedPaths.contains(path) ? path : QString());
-            if (!autoPinned.isEmpty() && !_autoPinningEnabled)
+            const bool inList = _listPinnedPaths.contains(pinPath) || _listPinnedPaths.contains(path);
+            if (inList)
             {
-                // Pinned by a list kept elsewhere (the host's pin list file): nothing
-                // to pin or unpin here.
-            }
-            else if (!autoPinned.isEmpty())
-            {
-                // Pinned by a rule (on every entity): removing it is removing the rule.
-                connect(menu.addAction(tr("Remove auto-pin (every entity)")), &QAction::triggered, this,
-                        [this, autoPinned] { emit autoUnpinRequested(autoPinned); });
+                // Shown by the pin list file: it goes away by deleting its line there.
             }
             else if (!_model->isPinnedPath(pinPath) && !_model->isPinnedPath(path))
             {
-                connect(menu.addAction(tr("Pin to watch list")), &QAction::triggered, this, [this, pinPath] { emit pinRequested(pinPath); });
+                connect(menu.addAction(tr("Pin")), &QAction::triggered, this, [this, pinPath] { emit pinRequested(pinPath); });
             }
             else
             {
                 const QString pinned = _model->isPinnedPath(pinPath) ? pinPath : path;
-                connect(menu.addAction(tr("Unpin from watch list")), &QAction::triggered, this, [this, pinned] { emit unpinRequested(pinned); });
+                connect(menu.addAction(tr("Unpin")), &QAction::triggered, this, [this, pinned] { emit unpinRequested(pinned); });
             }
-            if (autoPinned.isEmpty() && _autoPinningEnabled)
-            {
-                connect(menu.addAction(tr("Pin on every entity (auto-pin)")), &QAction::triggered, this,
-                        [this, pinPath] { emit autoPinRequested(pinPath); });
-            }
+            connect(menu.addAction(tr("Copy line for pin list")), &QAction::triggered, this,
+                    [this, pinPath] { emit copyPinLineRequested(pinPath); });
             menu.addSeparator();
         }
-        connect(menu.addAction(tr("Reset All")), &QAction::triggered, this, &PropertyEditor::_onResetAll);
+        connect(menu.addAction(tr("Unfreeze all")), &QAction::triggered, this, &PropertyEditor::_onResetAll);
         menu.exec(_view->viewport()->mapToGlobal(pos));
     }
 

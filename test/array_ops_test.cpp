@@ -204,7 +204,7 @@ static void run(bool mirrorMode)
     expandAll();
     check(tag + "Reset lets the array shrink", waitFor([&] { return rows(QStringLiteral("items")) == 1; }));
 
-    // ── the same, released by Reset All (two frozen elements in two arrays) ──────
+    // ── the same, released by Unfreeze all (two frozen elements in two arrays) ──────
     e.get_mut<Stats>().items = { { "a", 1.f }, { "b", 2.f }, { "c", 3.f } };
     e.get_mut<Stats>().tags = { "x", "y", "z" };
     e.modified<Stats>();
@@ -219,7 +219,7 @@ static void run(bool mirrorMode)
     check(tag + "two frozen elements hold both arrays", rows(QStringLiteral("items")) == 3 && rows(QStringLiteral("tags")) == 3);
     model->resetAll();
     expandAll();
-    check(tag + "Reset All lets both shrink", waitFor([&] {
+    check(tag + "Unfreeze all lets both shrink", waitFor([&] {
               return rows(QStringLiteral("items")) == 2 && rows(QStringLiteral("tags")) == 2
                   && shown(QStringLiteral("tags.[1]")) == QStringLiteral("quiet");
           }));

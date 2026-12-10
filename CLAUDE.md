@@ -6,4 +6,4 @@
 - `master` is the default branch; `reflectgen` is kept in sync by merging `master` into it.
 - Feature docs live in `docs/` (index: `docs/README.md`).
 - Never use real project/model names (e.g. aircraft model names) in examples, docs, tests or UI text; use generic ones.
-- Next work item: the pin list redesign, see [docs/pin-list-plan.md](docs/pin-list-plan.md). Confirm each step with the user.
+- The pin list redesign is implemented ([docs/pin-list-plan.md](docs/pin-list-plan.md)); next: trying it in the real app (see STATUS.md).

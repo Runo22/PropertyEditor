@@ -220,14 +220,15 @@ namespace rpe
         return p == pn;
     }
 
-    void MirrorChannel::setAutoPins(const QVector<AutoPinRule>& rules)
+    quint64 MirrorChannel::setAutoPins(const QVector<AutoPinRule>& rules)
     {
         std::lock_guard<std::mutex> lk(_m);
         _autoPins = rules;
         _autoPinsChanged = true;
+        return ++_autoPinsGeneration;
     }
 
-    bool MirrorChannel::pollAutoPinTargets(QVector<AutoPinTarget>& out)
+    bool MirrorChannel::pollAutoPinTargets(QVector<AutoPinTarget>& out, quint64* generation)
     {
         std::lock_guard<std::mutex> lk(_m);
         if (!_outAutoTargetsDirty)
@@ -235,14 +236,19 @@ namespace rpe
             return false;
         }
         out = _outAutoTargets;
+        if (generation)
+        {
+            *generation = _outAutoTargetsGeneration;
+        }
         _outAutoTargetsDirty = false;
         return true;
     }
 
-    void MirrorChannel::publishAutoPinTargets(const QVector<AutoPinTarget>& targets)
+    void MirrorChannel::publishAutoPinTargets(const QVector<AutoPinTarget>& targets, quint64 generation)
     {
         std::lock_guard<std::mutex> lk(_m);
         _outAutoTargets = targets;
+        _outAutoTargetsGeneration = generation;
         _outAutoTargetsDirty = true;
     }
 
@@ -399,6 +405,7 @@ namespace rpe
         in.pins = _pins;
         in.autoPins = _autoPins;
         in.autoPinsChanged = _autoPinsChanged;
+        in.autoPinsGeneration = _autoPinsGeneration;
         _autoPinsChanged = false;
         in.pinEdits.swap(_pinEdits);
         in.resync = _resync;

@@ -585,7 +585,7 @@ int main(int argc, char** argv)
         Gauge g;
         rpe::PropertyEditor ed;
         ed.editObject(g);
-        ed.resize(420, 160);
+        ed.resize(520, 160); // room for "Unfreeze all" also with the offscreen fallback font
         ed.show();
         const QModelIndex levelVal = topRow(ed.view(), QStringLiteral("level"), 1);
         ed.view()->setSelectionBehavior(QAbstractItemView::SelectItems);
@@ -619,20 +619,20 @@ int main(int argc, char** argv)
         ed.setFilterText(QString());
         app.setStyleSheet(QString());
 
-        // Local edit isn't offered on a read-only row.
+        // Freeze value isn't offered on a read-only row.
         bool offered = true;
         QTimer::singleShot(0, [&] {
             if (auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
             {
                 offered = false;
                 for (QAction* a : m->actions())
-                    if (a->text().startsWith(QStringLiteral("Local edit")))
+                    if (a->text().startsWith(QStringLiteral("Freeze value")))
                         offered = true;
                 m->close();
             }
         });
         QMetaObject::invokeMethod(&ed, "_onContextMenu", Qt::DirectConnection, Q_ARG(QPoint, ed.view()->visualRect(levelVal).center()));
-        check("\"Local edit\" isn't offered on a read-only row", !offered);
+        check("\"Freeze value\" isn't offered on a read-only row", !offered);
 
         // Toolbar: hidden Reset takes no room (the filter box shortens only when it
         // shows); toggling the scope doesn't change the filter box's width.

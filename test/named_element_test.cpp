@@ -618,7 +618,7 @@ static void testBrowser(bool mirrorMode)
             if (auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
             {
                 for (QAction* a : m->actions())
-                    if (a->text() == QStringLiteral("Pin to watch list"))
+                    if (a->text() == QStringLiteral("Pin"))
                         a->trigger();
                 m->close();
             }

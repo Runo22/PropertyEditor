@@ -381,6 +381,7 @@ namespace rpe
             rttr::type type = rttr::type::get<void>();
         };
         QVector<MirrorChannel::AutoPinRule> _autoRules;
+        quint64 _autoGeneration = 0;
         QVector<MirrorChannel::AutoPinTarget> _autoTargets;
         std::vector<AutoPinComp> _autoComps; // bridged data components, cached by:
         QPair<int, uint64_t> _autoCompsState { -2, 0 }; // (component count, bridge generation)

@@ -103,6 +103,10 @@ namespace rpe
             // GUI poll cadence (ms) for the mirror and the direct-mode live refresh.
             int mirrorPollIntervalMs = 33;
             int liveUpdateIntervalMs = 20;
+            // The pin list file the PinnedPropertiesWidget shows (one
+            // "Component.field" per line; see PinnedPropertiesWidget::parsePinList).
+            // A file the user picks in the widget's file menu wins over this one.
+            QString pinListFile;
         };
 
         explicit EntityComponentBrowser(QWidget* parent = nullptr);
@@ -252,8 +256,9 @@ namespace rpe
         }
 
         // Attach a watch-list widget (host it anywhere — e.g. its own dock page).
-        // The browser wires everything: the property tree gains "Pin to watch list"
-        // in its context menu, pinned rows are tinted, and the widget receives the
+        // The browser wires everything: the property tree gains "Pin" / "Unpin" and
+        // "Copy line for pin list" in its context menu, pinned rows are tinted,
+        // Settings::pinListFile goes to the widget, and the widget receives the
         // mirror channel so pinned values flow (and its edits apply). Mirror mode
         // only — in direct mode there is no producer to feed pinned values.
         void setPinnedPropertiesWidget(PinnedPropertiesWidget* w);

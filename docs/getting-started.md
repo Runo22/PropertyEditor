@@ -137,7 +137,7 @@ For an editor without the ECS browser (owned copy or in place), see
 
 | Policy | What a committed edit does |
 |---|---|
-| `EditPolicy::LocalEdit` (default) | kept as a **local draft**: the row shows your value (amber) and stops following live updates until *Reset to live* / *Reset All*. The object/world is never written. The toolbar's **Reset** button appears only while something is frozen (a value being typed into an open editor isn't) |
+| `EditPolicy::LocalEdit` (default) | kept as a **local draft**: the row shows your value (amber) and stops following live updates until *Back to live value* / *Unfreeze all*. The object/world is never written. The toolbar's **Unfreeze all** button appears only while something is frozen (a value being typed into an open editor isn't) |
 | `EditPolicy::WriteBack` | written straight into the bound object through the instance provider (optionally under `setWriteGuard` for objects another thread owns) |
 
 In **mirror mode** the browser sends edits to the simulation thread regardless
@@ -154,8 +154,8 @@ qApp->setStyleSheet(rpe::darkStyleSheet());    // built-in dark theme (optional)
 ```
 
 **Right-click a row** for *Copy value*, *Copy name* and *Copy "name = value"*
-(also in read-only mode), *Local edit* / *Reset*, and — when enabled — *Pin to
-watch list*.
+(also in read-only mode), *Freeze value* / *Back to live value*, *Unfreeze
+all*, and — when enabled — *Pin* / *Unpin* and *Copy line for pin list*.
 
 The toolbar **filter** matches a row's **value** as well as its name, so typing
 `7.5`, `true`, or a struct's `[1, 2]` summary narrows the tree. It only re-runs

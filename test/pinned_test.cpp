@@ -81,6 +81,7 @@ static void check(const char* n, bool ok)
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    setvbuf(stdout, nullptr, _IONBF, 0);
     QApplication app(argc, argv);
 
     rpe::TypeBridge::registerTypes<Health, Speed>();

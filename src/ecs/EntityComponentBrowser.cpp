@@ -9,7 +9,9 @@
 #include "rpe/ecs/PinnedPropertiesWidget.h"
 #include "rpe/gui/PropertyEditor.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDateTime>
 #include <QMenu>
 #include <QSplitter>
@@ -511,7 +513,12 @@ namespace rpe
 
     void EntityComponentBrowser::setSettings(const Settings& s)
     {
+        const bool pinListChanged = s.pinListFile != _settings.pinListFile;
         _settings = s;
+        if (_pinWidget && pinListChanged)
+        {
+            _pinWidget->setPinListFile(s.pinListFile);
+        }
         setBrowserLayout(s.layout);
         setSnapshotOpenFieldsOnly(s.snapshotOpenFieldsOnly);
         setLiveUpdateIntervalMs(s.liveUpdateIntervalMs);
@@ -1169,6 +1176,7 @@ namespace rpe
             _pinWidget->disconnect(this);
             disconnect(_propertyEditor, &PropertyEditor::pinRequested, this, nullptr);
             disconnect(_propertyEditor, &PropertyEditor::unpinRequested, this, nullptr);
+            disconnect(_propertyEditor, &PropertyEditor::copyPinLineRequested, this, nullptr);
         }
         _pinWidget = w;
         if (w)
@@ -1182,6 +1190,10 @@ namespace rpe
                 _refreshPinnedTint();
             });
             w->setChannel(_channel);
+            if (!_settings.pinListFile.isEmpty())
+            {
+                w->setPinListFile(_settings.pinListFile);
+            }
             connect(_propertyEditor, &PropertyEditor::pinRequested, this, [this](const QString& path) {
                 // Data-carrying pairs pin too: they have no resolvable flecs name, so
                 // the pin carries the pair id (from the row) and the producer resolves
@@ -1207,12 +1219,22 @@ namespace rpe
                     _pinWidget->unpin(_mirrorEntity, comp, rel);
                 }
             });
+            connect(_propertyEditor, &PropertyEditor::copyPinLineRequested, this, [this](const QString& path) {
+                // "Component.field" for the pin list file: the component's leaf name.
+                QString comp, rel;
+                if (!PropertyModel::splitGroupPath(path, &comp, &rel))
+                {
+                    comp = _mirrorComponent;
+                    rel = path;
+                }
+                if (!comp.isEmpty())
+                {
+                    QApplication::clipboard()->setText(PinnedPropertiesWidget::pinListLine(comp, rel));
+                }
+            });
             connect(w, &PinnedPropertiesWidget::pinsChanged, this, &EntityComponentBrowser::_refreshPinnedTint);
         }
         _propertyEditor->setPinningEnabled(_channel && _pinWidget);
-        // "On every entity" is the pin list file's job now (edited outside the app),
-        // so the grid offers no rule entries; its rows show as pinned there.
-        _propertyEditor->setAutoPinningEnabled(false);
         _refreshPinnedTint();
     }
 
@@ -1237,12 +1259,12 @@ namespace rpe
                     autoPinned.insert(PropertyModel::groupPath(key, p));
                 }
             }
-            _propertyEditor->setAutoPinnedPaths(autoPinned);
+            _propertyEditor->setListPinnedPaths(autoPinned);
             return;
         }
         const bool on = _pinWidget && _channel;
         _propertyEditor->setPinnedPaths(on ? _pinWidget->pinnedPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
-        _propertyEditor->setAutoPinnedPaths(on ? _pinWidget->pinListPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
+        _propertyEditor->setListPinnedPaths(on ? _pinWidget->pinListPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
     }
 
     void EntityComponentBrowser::_pushInterest()

@@ -5,6 +5,9 @@
 //   <prefix>_one_entity.png       — the usual case: one entity
 //   <prefix>_side_by_side.png     — Side by side (a value column per entity)
 //   <prefix>_grid_menu.png        — the property grid's menu on a value
+//   <prefix>_file_menu.png        — the widget's pin list file menu ("...")
+// The second aircraft has a newer model version (another component name): the
+// file's lines find it by the similar name.
 #include <rpe/core/TypeBridge.h>
 #include <rpe/ecs/EcsMirror.h>
 #include <rpe/ecs/EntityComponentBrowser.h>
@@ -21,6 +24,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPixmap>
+#include <QToolButton>
 #include <QTemporaryDir>
 #include <QSettings>
 #include <QThread>
@@ -40,6 +44,11 @@ struct ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
     double dFlaperonR_deg = 0.0;
     double dFlaperonL_deg = 0.0;
 };
+struct ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T
+{
+    double dFlaperonR_deg = 0.0;
+    double dFlaperonL_deg = 0.0;
+};
 struct ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
 {
     double nz_g = 1.0;
@@ -55,6 +64,10 @@ RTTR_REGISTRATION
     rttr::registration::class_<U>("ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T")
         .property("dFlaperonR_deg", &U::dFlaperonR_deg)
         .property("dFlaperonL_deg", &U::dFlaperonL_deg);
+    using U2 = ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T;
+    rttr::registration::class_<U2>("ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T")
+        .property("dFlaperonR_deg", &U2::dFlaperonR_deg)
+        .property("dFlaperonL_deg", &U2::dFlaperonL_deg);
     using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
     rttr::registration::class_<Y>("ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T").property("nz_g", &Y::nz_g);
 }
@@ -68,11 +81,12 @@ int main(int argc, char** argv)
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
 
     using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
+    using U2 = ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T;
     using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
-    rpe::TypeBridge::registerTypes<FlightData, U, Y>();
+    rpe::TypeBridge::registerTypes<FlightData, U, U2, Y>();
     flecs::world world;
     auto jet1 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
-    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498 }).set<U>({ -1.95, -1.97 }).set<Y>({ 0.98 });
+    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498 }).set<U2>({ -1.95, -1.97 }).set<Y>({ 0.98 });
 
     rpe::EcsMirror mirror;
     mirror.attach(&world);
@@ -87,11 +101,15 @@ int main(int argc, char** argv)
         QFile list(dir.path() + QStringLiteral("/pins.txt"));
         list.open(QIODevice::WriteOnly);
         list.write("# Pinned properties: one per line, shown in this order.\n"
-                   "FlightData.calibrated_airspeed\n"
-                   "FlightData.altitude\n"
-                   "FlightData.mach\n"
-                   "ExtU_ModelA_*_T.dFlaperonR_deg\n"
-                   "ExtU_ModelA_*_T.dFlaperonL_deg\n"
+                   "FlightData.altitude | Altitude (m)\n"
+                   "\n"
+                   "[Flight]\n"
+                   "FlightData.calibrated_airspeed | Airspeed (kt) | min=0 max=305\n"
+                   "FlightData.mach | Mach\n"
+                   "\n"
+                   "[Controls]\n"
+                   "ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T.dFlaperonR_deg | Flaperon R | min=-25 max=25\n"
+                   "ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T.dFlaperonL_deg | Flaperon L | min=-25 max=25\n"
                    "FlightData.no_such_field\n");
     }
     w.setPinListFile(dir.path() + QStringLiteral("/pins.txt"));
@@ -119,6 +137,31 @@ int main(int argc, char** argv)
     w.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::ByEntity);
     jet2.destruct();
     shot(&w, 560, 330, "one_entity");
+
+    // The pin list file menu.
+    if (auto* more = w.findChild<QToolButton*>(QStringLiteral("pinListMenu")))
+    {
+        w.resize(560, 330);
+        settle();
+        QTimer::singleShot(0, [&] {
+            if (auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+            {
+                const QPixmap menuPix = m->grab();
+                const QPixmap top = w.grab(QRect(0, 0, w.width(), 120));
+                QPixmap out(top.width(), top.height() + menuPix.height());
+                out.setDevicePixelRatio(top.devicePixelRatio());
+                out.fill(QColor(0x1b, 0x1e, 0x22));
+                QPainter p(&out);
+                p.drawPixmap(0, 0, top);
+                const int x = std::max(0, w.width() - menuPix.width() / int(menuPix.devicePixelRatio()) - 8);
+                p.drawPixmap(x, more->geometry().bottom() + 6, menuPix);
+                p.end();
+                out.save(prefix + QStringLiteral("_file_menu.png"));
+                m->close();
+            }
+        });
+        more->click();
+    }
 
     // The property grid's menu on a value row.
     rpe::EntityComponentBrowser browser;

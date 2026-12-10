@@ -78,7 +78,7 @@ int main(int argc, char** argv)
 
     Light light;
     rpe::PropertyEditor editor;
-    editor.setPinningEnabled(true); // so "Pin to watch list" also shows
+    editor.setPinningEnabled(true); // so "Pin" also shows
     editor.editObject(light);
     editor.setToolbarVisible(false);
     editor.resize(300, 220);

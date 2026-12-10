@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-10 (pin list step 1 written)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-10 (pin list redesign implemented, steps 1–7)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -50,12 +50,37 @@ session.
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
 
-## In progress: pin list redesign
+## Done: pin list redesign (2026-12-10)
 
-**Step 1 done** (the file, parser, live reload, "N lines not found" footer;
-the rule dialog, JSON and rule persistence removed). Built and tested on the
-Windows machine (MSVC 14.44, Qt 5.15.2 msvc2019_64): `rpe_auto_pin_test` passes
-106/106. Next: step 2 (similar-name matching), confirm with the user first.
+Plan and decisions: [pin-list-plan.md](pin-list-plan.md); user docs:
+[pinned-properties.md](pinned-properties.md). Replaces the auto-pin rules,
+their dialog, JSON and rule persistence described above.
+- A plain-text **pin list file** (`Component.field | Display name | min=… max=…`,
+  `[Title]` groups, `#` comments), file order = screen order, live reload,
+  "N lines not found" footer with the reasons. The app never writes it.
+- **Similar-name matching** per entity (exact name first, else same first and
+  last name part with the field present, closest name wins) in
+  `EcsMirror::_resolveAutoPins`.
+- Display name / limits from the file, else the RTTR `Label/Min/Max/Step/Decimals`
+  hints; out-of-range values red; the cell editor keeps to the limits.
+- **Groups** in both views; "Session" last.
+- **Session pins** follow a replacement entity (watch-only rules; rule lists
+  carry a generation, `MirrorChannel::setAutoPins` returns it).
+- **Menus:** grid — Copy value/name/"name = value", Freeze value / Back to live
+  value, Pin / Unpin, Copy line for pin list, Unfreeze all (also the toolbar
+  button). Widget — the copies, Unpin (session pins), Copy line for pin list,
+  Unpin all session pins. `PropertyEditor::autoPinRequested/autoUnpinRequested/
+  setAutoPinningEnabled` removed; `setAutoPinnedPaths` → `setListPinnedPaths`;
+  new `copyPinLineRequested`.
+- `EntityComponentBrowser::Settings::pinListFile`; the widget's "⋯" menu (Open
+  in editor, Choose file…, Reload, Use default); a chosen file is saved as
+  `rpe/PinnedProperties/pinListFile` and wins.
+- Built and tested on the Windows machine (MSVC 14.44, Qt 5.15.2 msvc2019_64):
+  `rpe_auto_pin_test` 148/148; the rest of the suite unchanged against `master`
+  (see below).
+
+**Not yet tried in the real app:** the plugin swap (remove one plane, insert
+another) with file rows and session pins.
 
 **Windows build caveats found on that machine** (not caused by the pin list work;
 unmodified `master` behaves the same):
@@ -63,40 +88,32 @@ unmodified `master` behaves the same):
   `variant.h`). Worked around locally with
   `-DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /GR /EHsc /FIstring"` and
   `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4 refuses RTTR's old minimum).
-- With that Release build 40 of 80 tests fail, the same 40 on `master`, and the
-  watch list shows type names ("double") instead of values. Not investigated yet.
+- With that Release build 40 of 80 tests fail, the same 40 on `master`
+  (`rpe_pinned_test` and `rpe_plugin_reload_test` crash there too).
+  Cause found: `rttr::type::get<double>()` in a test executable doesn't
+  compare equal to the one in the library, so `TypeRenderer::toDisplayString`
+  shows the type name ("double") instead of the value. The mirror deduplicates
+  pinned values by that text, so on this build **pinned values stop updating
+  after the first one**. Probably the RTTR/MSVC combination (type identity
+  across modules); not fixed. Value checks in the tests that compare against
+  `TypeRenderer::toDisplayString` pass vacuously on this build.
 - The offscreen platform needs `QT_QPA_FONTDIR=C:/Windows/Fonts` for text in
   screenshots.
 
-Full plan and decisions: **[pin-list-plan.md](pin-list-plan.md)**. In short:
-- a plain-text, technician-editable pin list file whose order is the display
-  order, with `[Group]` headers and live reload;
-- version-tolerant component matching that handles letters changing too;
-- session pins that follow a replacement entity after a plugin swap;
-- a menu cleanup; JSON and the rule dialog go away.
-
-The user prefers to continue this on their **Windows** machine, with Claude Code
-running there.
-
 ## Open / waiting on the user
 
-1. **Auto-pin persistence fix in the real app (Windows).** Not confirmed yet.
-   - The user should import their exported rules once with the new build, then
-     restart.
-   - If the rules still don't come back, ask for
-     `pinWidget.settingsLocation()` and any
-     `PinnedPropertiesWidget: could not save…` warning.
-   - The host app does its own save/restore. It isn't known yet whether that
-     goes through QSettings or its own file. If it uses its own INI,
-     `setSettingsFile(thatIni)` keeps everything in one file.
-   - If it uses neither, offer `saveState()` / `restoreState()` together with
-     `setSettingsGroup("")`.
-2. Possibly saving **hand-made pins** too. Offered, not decided.
+1. **Try the pin list in the real app** (Windows): the host passes its file
+   through `Settings::pinListFile`; check a plugin swap with file rows and
+   session pins. (The old "auto-pin rules gone after restart" report is moot:
+   the rules are the file now.)
+2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
+   real app shows "double" too.
 3. Delete the two merged branches (above) if the user confirms.
 4. On `reflectgen`, later (see `tools/reflectgen/NOTES-pinned-properties.md`):
-   - `PROP(pin)` → default auto-pins fed to `setDefaultAutoPins`.
-   - `PROP(label=…)` → display names in the grid and the watch list. Not wanted
-     until reflection provides them.
+   - `PROP(pin)` was to feed `setDefaultAutoPins`, which is gone: the pin list
+     file replaces it.
+   - `PROP(label=…)` / min / max → RTTR hint metadata, which the grid and now
+     the watch list already read. Not wanted until reflection provides them.
    - The Windows/MSVC reflectgen workflow hasn't been re-run since the flecs
      4.2 change.
 
