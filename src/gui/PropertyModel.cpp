@@ -25,6 +25,15 @@ namespace rpe
     namespace
     {
 
+        // True for a variant holding a null raw pointer of any type. RTTR has no
+        // public null test that works without the pointee type (can_convert and
+        // rttr::instance dereference it); a pointer variant stores the pointer
+        // itself, so its bits are read as void*.
+        bool isNullPointer(const rttr::variant& v)
+        {
+            return v.get_type().is_pointer() && v.get_value<void*>() == nullptr;
+        }
+
         // RTTR has no public default/invalid property constructor; querying a missing
         // property on `void` yields a copyable invalid property we use as a sentinel.
         // Joins a group key to a row path (grouped view). A control character: it can't
@@ -447,24 +456,30 @@ namespace rpe
             {
                 return;
             }
-            rttr::variant mutableParent = val;
+            // A null pointer (an empty shared_ptr / raw pointer field) has no fields
+            // to read: its children get "no value", as reading through it would give
+            // — without building an rttr::instance on it (that binds a reference to
+            // the null pointee).
+            const bool isNull = isNullPointer(val);
+            rttr::variant mutableParent = isNull ? rttr::variant() : val;
             rttr::instance nested(mutableParent);
+            const auto read = [&](PropertyNode* n) { return isNull ? rttr::variant() : n->prop().get_value(nested); };
             for (auto* child : node->children())
             {
-                _refreshNode(child, child->prop().get_value(nested));
+                _refreshNode(child, read(child));
             }
             // A named element's own fields. Its name comes from the source as text
             // when the source gave it (the mirror does: a string_view / const char*
             // name points into simulation memory) — otherwise it's read here.
             if (PropertyNode* value = node->rowValue())
             {
-                _refreshNode(value, value->prop().get_value(nested));
+                _refreshNode(value, read(value));
             }
             if (PropertyNode* label = node->rowLabel(); label && !label->hasLocalEdit())
             {
                 const QStringList given = node->parent() ? _givenLabels.value(node->parent()->path()) : QStringList();
                 const int i = node->row();
-                label->setLiveValue(i >= 0 && i < given.size() ? rttr::variant(given[i]) : label->prop().get_value(nested));
+                label->setLiveValue(i >= 0 && i < given.size() ? rttr::variant(given[i]) : read(label));
                 _syncNamedRow(node);
             }
         }

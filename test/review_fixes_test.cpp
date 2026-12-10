@@ -539,7 +539,9 @@ int main(int argc, char** argv)
         {
             // Direct mode follows components removed through the browser.
             int selectedSignals = 0;
-            QObject::connect(&browser, &rpe::EntityComponentBrowser::componentSelected, [&] { ++selectedSignals; });
+            // Scoped to this block: the counter is a local, the browser lives on.
+            QObject counterScope;
+            QObject::connect(&browser, &rpe::EntityComponentBrowser::componentSelected, &counterScope, [&] { ++selectedSignals; });
             for (int i = 0; i < comps->count(); ++i)
                 if (comps->item(i)->text() == QStringLiteral("Physics"))
                     comps->setCurrentRow(i);
