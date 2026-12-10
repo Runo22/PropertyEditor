@@ -59,6 +59,12 @@ namespace rpe
         bool isReadOnly() const;
         void setReadOnly(bool ro);
 
+        // The bold type-name line above the grid ("Camera"). Shown by default; hide
+        // it when the editor sits somewhere that already says what is being edited.
+        // Kept across setVariant / setLinked / clear.
+        void setTypeLabelVisible(bool visible);
+        bool isTypeLabelVisible() const;
+
         const rttr::variant& variant() const
         {
             return _wrapper.value();

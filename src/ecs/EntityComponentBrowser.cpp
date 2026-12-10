@@ -117,6 +117,8 @@ namespace rpe
         connect(_componentList, &ComponentListWidget::componentNameSelected, this, &EntityComponentBrowser::_onComponentNameSelected);
         connect(_componentList, &ComponentListWidget::componentDeselected, this, &EntityComponentBrowser::_onComponentDeselected);
         connect(_componentList, &ComponentListWidget::addComponentRequested, this, &EntityComponentBrowser::_onAddComponent);
+        connect(_componentList, &ComponentListWidget::addPairRequested, this, &EntityComponentBrowser::_onAddPair);
+        _componentList->setTargetCandidatesProvider([this] { return _targetCandidates(); });
         connect(_componentList, &ComponentListWidget::removeComponentRequested, this, &EntityComponentBrowser::_onRemoveComponent);
         connect(_componentList, &ComponentListWidget::removeComponentIdRequested, this, &EntityComponentBrowser::_onRemoveComponentId);
         // An Add menu is about to open: have the producer rescan what it offers. The
@@ -126,6 +128,10 @@ namespace rpe
             if (_channel)
             {
                 _channel->requestCatalogRefresh();
+            }
+            else
+            {
+                _refreshDirectCatalog(); // before the picker fills: it's synchronous here
             }
         };
         connect(_componentList, &ComponentListWidget::addPickerWanted, this, refreshCatalog);
@@ -213,6 +219,8 @@ namespace rpe
         // clicking it again changed nothing (it was already current).
         _world = world;
         _liveTimer->stop();
+        _catalog.clear(); // rebuilt from this world when the Add picker opens
+        _updateAddable();
         _componentList->clearEntity();
         _propertyEditor->unbind();
         _entityList->setWorld(world);
@@ -516,6 +524,7 @@ namespace rpe
         _componentList->setPreferredComponents(s.preferredComponents);
         _propertyEditor->setDragToScrubEnabled(s.dragToScrub);
         _applyEntityFilter();
+        setPairRelations(s.pairRelations);
         _updateAddable(); // hiddenAddNamespaces may have changed
     }
 
@@ -523,6 +532,19 @@ namespace rpe
     {
         _settings.hiddenAddNamespaces = namespaces;
         _updateAddable();
+    }
+
+    void EntityComponentBrowser::setPairRelations(const QStringList& names)
+    {
+        _settings.pairRelations = names;
+        if (_channel)
+        {
+            _channel->setPairRelations(names); // the producer rescans its catalog
+        }
+        else if (!_catalog.isEmpty())
+        {
+            _refreshDirectCatalog();
+        }
     }
 
     void EntityComponentBrowser::setPreferredComponents(const QStringList& names)
@@ -719,7 +741,7 @@ namespace rpe
                 searchProperties(rttr::instance(access), ci.rttrType, _searchText, found);
                 for (PropertyHit& h : found)
                 {
-                    hits.push_back({ kc.first, std::move(h.path), std::move(h.value) });
+                    hits.push_back({ kc.first, std::move(h.path), std::move(h.value), h.matches, {} });
                 }
             }
         });
@@ -731,7 +753,7 @@ namespace rpe
         QHash<QString, int> counts;
         for (const auto& h : hits)
         {
-            ++counts[h.component];
+            counts[h.component] += h.matches; // a container: its matching rows inside
         }
         _componentList->setMatchCounts(counts, true);
         if (!_groupView)
@@ -744,7 +766,12 @@ namespace rpe
             if (_groupKeys.contains(h.component))
             {
                 const QString gp = PropertyModel::groupPath(h.component, h.path);
-                _propertyEditor->setPropertyValue(gp, h.value);
+                QHash<QString, QStringList> names; // the hit's named arrays, at their grouped paths
+                for (auto it = h.names.cbegin(); it != h.names.cend(); ++it)
+                {
+                    names.insert(PropertyModel::groupPath(h.component, it.key()), it.value());
+                }
+                _propertyEditor->setPropertyValue(gp, h.value, names);
                 now.insert(gp);
             }
         }
@@ -1075,6 +1102,13 @@ namespace rpe
         _channel = mirror ? mirror->channel() : nullptr;
         _world = nullptr; // mirror mode never touches the world directly
         _liveTimer->stop();
+        _catalog.clear(); // the producer publishes its own
+        _mirrorTargets.clear();
+        _updateAddable();
+        if (_channel)
+        {
+            _channel->setPairRelations(_settings.pairRelations);
+        }
 
         // Editor edits are queued to the sim thread; values flow back via the channel.
         if (_channel)
@@ -1135,6 +1169,8 @@ namespace rpe
             _pinWidget->disconnect(this);
             disconnect(_propertyEditor, &PropertyEditor::pinRequested, this, nullptr);
             disconnect(_propertyEditor, &PropertyEditor::unpinRequested, this, nullptr);
+            disconnect(_propertyEditor, &PropertyEditor::autoPinRequested, this, nullptr);
+            disconnect(_propertyEditor, &PropertyEditor::autoUnpinRequested, this, nullptr);
         }
         _pinWidget = w;
         if (w)
@@ -1173,6 +1209,38 @@ namespace rpe
                     _pinWidget->unpin(_mirrorEntity, comp, rel);
                 }
             });
+            connect(_propertyEditor, &PropertyEditor::autoPinRequested, this, [this](const QString& path) {
+                QString comp, rel;
+                if (!PropertyModel::splitGroupPath(path, &comp, &rel))
+                {
+                    comp = _mirrorComponent;
+                }
+                if (!_pinWidget || comp.isEmpty())
+                {
+                    return;
+                }
+                // A pair has no component name a rule could match: pin it here only.
+                if (_pairRawId.value(comp, 0) != 0)
+                {
+                    if (_mirrorEntity != 0)
+                    {
+                        _pinWidget->pin(_mirrorEntity, _entityList->currentLabel(), comp, rel, _pairRawId.value(comp, 0));
+                    }
+                    return;
+                }
+                _pinWidget->addAutoPin({ comp, rel, QString() });
+            });
+            connect(_propertyEditor, &PropertyEditor::autoUnpinRequested, this, [this](const QString& path) {
+                QString comp, rel;
+                if (!PropertyModel::splitGroupPath(path, &comp, &rel))
+                {
+                    comp = _mirrorComponent;
+                }
+                if (_pinWidget && _mirrorEntity != 0)
+                {
+                    _pinWidget->removeAutoPinFor(_mirrorEntity, comp, rel);
+                }
+            });
             connect(w, &PinnedPropertiesWidget::pinsChanged, this, &EntityComponentBrowser::_refreshPinnedTint);
         }
         _propertyEditor->setPinningEnabled(_channel && _pinWidget);
@@ -1192,11 +1260,20 @@ namespace rpe
                 }
             }
             _propertyEditor->setPinnedPaths(all);
+            QSet<QString> autoPinned;
+            for (const QString& key : _groupKeys)
+            {
+                for (const QString& p : _pinWidget->autoPinnedPaths(_mirrorEntity, key))
+                {
+                    autoPinned.insert(PropertyModel::groupPath(key, p));
+                }
+            }
+            _propertyEditor->setAutoPinnedPaths(autoPinned);
             return;
         }
-        _propertyEditor->setPinnedPaths((_pinWidget && _channel)
-                                            ? _pinWidget->pinnedPaths(_mirrorEntity, _mirrorComponent)
-                                            : QSet<QString>());
+        const bool on = _pinWidget && _channel;
+        _propertyEditor->setPinnedPaths(on ? _pinWidget->pinnedPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
+        _propertyEditor->setAutoPinnedPaths(on ? _pinWidget->autoPinnedPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
     }
 
     void EntityComponentBrowser::_pushInterest()
@@ -1295,6 +1372,12 @@ namespace rpe
             _entityList->setAddablePrefabs(prefabs);
         }
 
+        QVector<MirrorChannel::TargetEntry> targets;
+        if (_channel->pollTargetCandidates(targets))
+        {
+            _mirrorTargets = targets;
+        }
+
         // With no entity selected (e.g. a required-component filter emptied the list),
         // drain the value feed still in flight for the old entity instead of applying
         // it, so it can't land on the next selection.
@@ -1310,7 +1393,7 @@ namespace rpe
                 {
                     continue;
                 }
-                _propertyEditor->setPropertyValue(u.path, u.value);
+                _propertyEditor->setPropertyValue(u.path, u.value, u.names);
             }
         }
         else
@@ -1330,6 +1413,9 @@ namespace rpe
             }
         }
 
+        // A type marked as a named element meanwhile: reshape the rows (a value may
+        // not come to trigger it — nothing changed in the world).
+        _propertyEditor->model()->syncNamedElements();
         // Re-send interest each tick so newly expanded fields start mirroring.
         _pushInterest();
     }
@@ -1377,8 +1463,10 @@ namespace rpe
         // Offer every catalogued component the entity does not already have. Both
         // the catalog and the entity's current components are full scoped paths, so
         // compare directly (tags check the tag rows, data the data rows).
+        // (The picker itself also leaves out what the entity has, by flecs id —
+        // that covers pairs, and direct mode, where these name sets stay empty.)
         QVector<MirrorChannel::CatalogEntry> addable;
-        for (const MirrorChannel::CatalogEntry& entry : _catalog)
+        for (MirrorChannel::CatalogEntry entry : _catalog)
         {
             if (_isHiddenFromAdd(entry.path))
             {
@@ -1386,12 +1474,53 @@ namespace rpe
             }
             const bool present = entry.tag ? _currentTags.contains(entry.path)
                                            : _currentComps.contains(entry.path);
-            if (!present)
+            if (present && entry.pair == MirrorChannel::PairUse::None)
             {
-                addable.append(entry);
+                continue;
             }
+            if (present && entry.pair == MirrorChannel::PairUse::Also)
+            {
+                entry.pair = MirrorChannel::PairUse::Only; // still addable as a pair
+            }
+            addable.append(entry);
         }
         _componentList->setAddableEntries(addable);
+    }
+
+    void EntityComponentBrowser::_refreshDirectCatalog()
+    {
+        if (_channel || !_world)
+        {
+            return;
+        }
+        QVector<MirrorChannel::CatalogEntry> catalog;
+        withGuard(_guard, [&] {
+            TypeUseScope scope; // inside the guard: never wait for a release holding it
+            AddCatalogOptions options;
+            options.pairRelations = _settings.pairRelations;
+            catalog = buildAddCatalog(*_world, options);
+        });
+        _catalog = catalog;
+        _updateAddable();
+    }
+
+    QVector<MirrorChannel::TargetEntry> EntityComponentBrowser::_targetCandidates() const
+    {
+        if (_channel)
+        {
+            // What the producer published with the catalog (the entity list holds
+            // only entities with components; a target is often a plain entity).
+            return _mirrorTargets;
+        }
+        QVector<MirrorChannel::TargetEntry> out;
+        if (_world)
+        {
+            withGuard(_guard, [&] {
+                TypeUseScope scope; // inside the guard: never wait for a release holding it
+                out = pairTargetCandidates(*_world);
+            });
+        }
+        return out;
     }
 
     void EntityComponentBrowser::_onAddComponent(const QString& name)
@@ -1414,14 +1543,46 @@ namespace rpe
         {
             // Direct mode: apply under the world guard (the GUI owns the world here).
             withGuard(_guard, [&] {
-                flecs::entity comp = findComponentEntity(*_world, name);
-                if (comp.is_valid() && _selectedEntity.is_alive())
+                // Tags too (they have no bridge), but nothing flecs would refuse to
+                // take by itself (a Relationship / Target).
+                flecs::entity comp = findComponentEntity(*_world, name, /*bridgedOnly=*/false);
+                if (comp.is_valid() && _selectedEntity.is_alive() && plainAddRejection(*_world, comp).isEmpty())
                 {
                     _selectedEntity.add(comp);
                 }
             });
             _componentList->setEntity(_world, _selectedEntity);
             _rebuildGroups(); // the grouped view follows added / removed components
+        }
+    }
+
+    void EntityComponentBrowser::_onAddPair(qulonglong relation, qulonglong target, const QString& targetPath)
+    {
+        const bool haveEntity = _channel ? _mirrorEntity != 0 : _selectedEntity.is_alive();
+        if (!haveEntity || relation == 0 || (target == 0 && targetPath.trimmed().isEmpty()))
+        {
+            return;
+        }
+        if (_channel)
+        {
+            // Checked and applied on the simulation thread (flecs' trait rules, a
+            // target that died meanwhile).
+            _channel->queueAddPair(_mirrorEntity, relation, target, target != 0 ? QString() : targetPath);
+            _channel->requestResync();
+        }
+        else if (_world)
+        {
+            QString why;
+            withGuard(_guard, [&] {
+                addPairChecked(*_world, _selectedEntity, static_cast<flecs::entity_t>(relation),
+                               static_cast<flecs::entity_t>(target), targetPath, &why);
+            });
+            if (!why.isEmpty())
+            {
+                qWarning("rpe: pair not added: %s", qPrintable(why));
+            }
+            _componentList->setEntity(_world, _selectedEntity);
+            _rebuildGroups();
         }
     }
 

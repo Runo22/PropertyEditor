@@ -65,7 +65,7 @@ if(RPE_WITH_FLECS)
         else()
             FetchContent_Declare(flecs
                 GIT_REPOSITORY https://github.com/SanderMertens/flecs.git
-                GIT_TAG        v4.1.5
+                GIT_TAG        v4.2.0
                 GIT_SHALLOW    TRUE)
             if(RPE_FLECS_SHARED)
                 set(FLECS_SHARED ON  CACHE BOOL "" FORCE)
@@ -100,7 +100,8 @@ set(RPE_CORE_SOURCES
     src/core/PropertySearch.cpp
     src/core/ReadOnly.cpp
     src/core/OptionalSupport.cpp
-    src/core/FlagsSupport.cpp)
+    src/core/FlagsSupport.cpp
+    src/core/NamedElement.cpp)
 
 add_library(rpe_core SHARED ${RPE_CORE_SOURCES})
 add_library(rpe::core ALIAS rpe_core)
@@ -210,6 +211,27 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_executable(rpe_pin_pair_test test/pin_pair_test.cpp)
     target_link_libraries(rpe_pin_pair_test PRIVATE rpe_gui)
 
+    add_executable(rpe_pair_add_test test/pair_add_test.cpp)
+    target_link_libraries(rpe_pair_add_test PRIVATE rpe_gui)
+
+    add_executable(rpe_search_arrays_test test/search_arrays_test.cpp)
+    target_link_libraries(rpe_search_arrays_test PRIVATE rpe_gui)
+
+    add_executable(rpe_array_pin_test test/array_pin_test.cpp)
+    target_link_libraries(rpe_array_pin_test PRIVATE rpe_gui)
+
+    add_executable(rpe_auto_pin_test test/auto_pin_test.cpp)
+    target_link_libraries(rpe_auto_pin_test PRIVATE rpe_gui)
+
+    add_executable(rpe_array_ops_test test/array_ops_test.cpp)
+    target_link_libraries(rpe_array_ops_test PRIVATE rpe_gui)
+
+    add_executable(rpe_named_element_test test/named_element_test.cpp)
+    target_link_libraries(rpe_named_element_test PRIVATE rpe_gui)
+
+    add_executable(rpe_decimal_input_test test/decimal_input_test.cpp)
+    target_link_libraries(rpe_decimal_input_test PRIVATE rpe_gui)
+
     add_executable(rpe_plugin_unload_test test/plugin_unload_test.cpp)
     target_link_libraries(rpe_plugin_unload_test PRIVATE rpe_gui)
 
@@ -270,6 +292,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_executable(rpe_dark_style_shot test/dark_style_shot.cpp)
     target_link_libraries(rpe_dark_style_shot PRIVATE rpe_gui)
 
+    add_executable(rpe_pinned_shot test/pinned_shot.cpp)
+    target_link_libraries(rpe_pinned_shot PRIVATE rpe_gui)
+
     add_executable(rpe_optional_test test/optional_test.cpp)
     target_link_libraries(rpe_optional_test PRIVATE rpe_gui)
 
@@ -305,6 +330,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_mirror_teardown_test test/mirror_teardown_test.cpp)
     target_link_libraries(rpe_mirror_teardown_test PRIVATE rpe_gui)
+
+    add_executable(rpe_mirror_reattach_test test/mirror_reattach_test.cpp)
+    target_link_libraries(rpe_mirror_reattach_test PRIVATE rpe_gui)
 
     add_executable(rpe_mirror_threaded_test test/mirror_threaded_test.cpp)
     target_link_libraries(rpe_mirror_threaded_test PRIVATE rpe_gui)

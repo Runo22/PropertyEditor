@@ -125,25 +125,41 @@ namespace rpe
     void MirrorChannel::queueStructural(StructuralKind kind, qulonglong entity, const QString& component)
     {
         std::lock_guard<std::mutex> lk(_m);
-        _structurals.push_back(StructuralEdit { kind, entity, component, 0 });
+        _structurals.push_back(StructuralEdit { kind, entity, component, 0, 0 });
     }
 
     void MirrorChannel::queueStructuralById(StructuralKind kind, qulonglong entity, qulonglong rawId)
     {
         std::lock_guard<std::mutex> lk(_m);
-        _structurals.push_back(StructuralEdit { kind, entity, QString(), rawId });
+        _structurals.push_back(StructuralEdit { kind, entity, QString(), rawId, 0 });
     }
 
     void MirrorChannel::queueSpawnPrefab(qulonglong prefabId)
     {
         std::lock_guard<std::mutex> lk(_m);
-        _structurals.push_back(StructuralEdit { StructuralKind::SpawnPrefab, 0, QString(), prefabId });
+        _structurals.push_back(StructuralEdit { StructuralKind::SpawnPrefab, 0, QString(), prefabId, 0 });
     }
 
     void MirrorChannel::queueDestroyEntity(qulonglong entity)
     {
         std::lock_guard<std::mutex> lk(_m);
-        _structurals.push_back(StructuralEdit { StructuralKind::DestroyEntity, entity, QString(), 0 });
+        _structurals.push_back(StructuralEdit { StructuralKind::DestroyEntity, entity, QString(), 0, 0 });
+    }
+
+    void MirrorChannel::queueAddPair(qulonglong entity, qulonglong relation, qulonglong target, const QString& targetPath)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _structurals.push_back(StructuralEdit { StructuralKind::AddPair, entity, targetPath, relation, target });
+    }
+
+    void MirrorChannel::setPairRelations(const QStringList& names)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (_pairRelations != names)
+        {
+            _pairRelations = names;
+            _catalogRefresh = true;
+        }
     }
 
     void MirrorChannel::setPrefabGroupTags(const QStringList& tags)
@@ -164,6 +180,70 @@ namespace rpe
     {
         std::lock_guard<std::mutex> lk(_m);
         _pinEdits.emplace_back(key, std::move(value));
+    }
+
+    bool MirrorChannel::AutoPinRule::matches(const QString& pattern, const QString& text)
+    {
+        if (pattern.isEmpty())
+        {
+            return true;
+        }
+        // Iterative wildcard match with backtracking to the last '*'.
+        int p = 0, t = 0, star = -1, mark = 0;
+        const int pn = pattern.size(), tn = text.size();
+        while (t < tn)
+        {
+            if (p < pn && (pattern[p] == QLatin1Char('?') || pattern[p].toCaseFolded() == text[t].toCaseFolded()))
+            {
+                ++p;
+                ++t;
+            }
+            else if (p < pn && pattern[p] == QLatin1Char('*'))
+            {
+                star = p++;
+                mark = t;
+            }
+            else if (star >= 0)
+            {
+                p = star + 1;
+                t = ++mark;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        while (p < pn && pattern[p] == QLatin1Char('*'))
+        {
+            ++p;
+        }
+        return p == pn;
+    }
+
+    void MirrorChannel::setAutoPins(const QVector<AutoPinRule>& rules)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _autoPins = rules;
+        _autoPinsChanged = true;
+    }
+
+    bool MirrorChannel::pollAutoPinTargets(QVector<AutoPinTarget>& out)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (!_outAutoTargetsDirty)
+        {
+            return false;
+        }
+        out = _outAutoTargets;
+        _outAutoTargetsDirty = false;
+        return true;
+    }
+
+    void MirrorChannel::publishAutoPinTargets(const QVector<AutoPinTarget>& targets)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _outAutoTargets = targets;
+        _outAutoTargetsDirty = true;
     }
 
     std::vector<MirrorChannel::PinValue> MirrorChannel::pollPinValues()
@@ -277,6 +357,18 @@ namespace rpe
         return true;
     }
 
+    bool MirrorChannel::pollTargetCandidates(QVector<TargetEntry>& out)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (!_outTargetsDirty)
+        {
+            return false;
+        }
+        out = _outTargets;
+        _outTargetsDirty = false;
+        return true;
+    }
+
     std::vector<MirrorChannel::ValueUpdate> MirrorChannel::pollValues()
     {
         std::lock_guard<std::mutex> lk(_m);
@@ -301,9 +393,13 @@ namespace rpe
         in.required = _required;
         in.paths = _inPaths;
         in.prefabGroups = _prefabGroups;
+        in.pairRelations = _pairRelations;
         in.edits.swap(_edits);
         in.structurals.swap(_structurals);
         in.pins = _pins;
+        in.autoPins = _autoPins;
+        in.autoPinsChanged = _autoPinsChanged;
+        _autoPinsChanged = false;
         in.pinEdits.swap(_pinEdits);
         in.resync = _resync;
         _resync = false;
@@ -347,7 +443,9 @@ namespace rpe
         entries.reserve(catalog.size());
         for (const QString& c : catalog)
         {
-            entries.append(CatalogEntry { c, false });
+            CatalogEntry entry;
+            entry.path = c;
+            entries.append(entry);
         }
         publishCatalogEntries(entries);
     }
@@ -364,6 +462,13 @@ namespace rpe
         std::lock_guard<std::mutex> lk(_m);
         _outPrefabs = prefabs;
         _outPrefabsDirty = true;
+    }
+
+    void MirrorChannel::publishTargetCandidates(const QVector<TargetEntry>& targets)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        _outTargets = targets;
+        _outTargetsDirty = true;
     }
 
     void MirrorChannel::publishValues(std::vector<ValueUpdate>&& values)

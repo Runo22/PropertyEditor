@@ -1,5 +1,6 @@
 #include "rpe/ecs/EcsMirror.h"
 
+#include "rpe/core/NamedElement.h"
 #include "rpe/core/PropertySearch.h"
 #include "rpe/core/ReadOnly.h"
 #include "rpe/core/RttrBridge.h"
@@ -9,9 +10,15 @@
 #include "rpe/ecs/ComponentScan.h"
 
 #include <algorithm>
+#include <new>
 
 namespace rpe
 {
+    namespace
+    {
+        // What a missing pinned path last published as (never a value's text).
+        const QString kPinMissing = QStringLiteral("\x01missing");
+    } // namespace
 
     namespace
     {
@@ -23,6 +30,17 @@ namespace rpe
             std::shared_ptr<MirrorLiveToken> alive;
             EcsMirror* self;
         };
+
+        // Drop a flecs handle WITHOUT calling into the world. flecs >= 4.2 finalises
+        // an unowned query when its last handle is released or overwritten — a world
+        // call, and a read of freed memory once the world is gone. Re-constructing
+        // the handle in place forgets the pointer instead (flecs < 4.2 did exactly
+        // this on assignment); the query itself is reclaimed at world fini.
+        template <typename Handle>
+        void forgetHandle(Handle& h) noexcept
+        {
+            ::new (static_cast<void*>(&h)) Handle();
+        }
 
         // Short (unscoped) form of a name: the segment after the last "::".
         QString shortName(const QString& s)
@@ -157,6 +175,8 @@ namespace rpe
         // types. Start over.
         _search = {};
         _lastPrefabs.clear(); // prefab ids belong to the old world
+        _lastTargets.clear(); // so are these
+        _lastCatalog.clear();
         // Re-diagnose against the new world: its tags/prefabs are different entities.
         _lastPrefabGroups.clear();
         _unresolvedGroups.clear();
@@ -168,6 +188,10 @@ namespace rpe
         _pinGen = 0;
         _lastPinStr.clear();
         _lastPins.clear();
+        _autoTargets.clear(); // entity/component ids of the old world
+        _autoComps.clear();
+        _autoCompsState = { -2, 0 };
+        _autoNext = {};
         _selTypes.clear();
         _lastPathList.clear();
         _splitPaths.clear();
@@ -227,17 +251,17 @@ namespace rpe
             }
             _search = {};
         }
-        // Drop our handles. The flecs C++ handle move-assignment only overwrites the
-        // stored pointer — it never calls into the world — so this is safe even if
-        // the world is already gone or owned by another (busy) thread.
+        // Drop our handles WITHOUT calling into the world (forgetHandle), so this is
+        // safe even if the world is already gone or owned by another (busy) thread.
+        // Plain assignment is not: flecs >= 4.2 finalises the query on overwrite.
         _haveQuery = false;
         _haveSystem = false;
-        _entityQuery = flecs::query<>();
+        forgetHandle(_entityQuery);
         _queryBuilt = false;
         _queryReqId = 0;
-        _componentQuery = flecs::query<>();
+        forgetHandle(_componentQuery);
         _bridgedIds.clear();
-        _system = flecs::system();
+        _system = flecs::system(); // an entity id only — never touches the world
         _world = nullptr;
     }
 
@@ -279,6 +303,15 @@ namespace rpe
         // read is race-free WITHOUT the per-frame sync barrier that immediate() would
         // force. On an uncapped sim that barrier used to dominate (thousands of
         // worker syncs per second); this way the world never stalls for the mirror.
+        // The system has a fixed name, so a re-attach to the same world finds the
+        // one a previous binding left behind (inert, keyed to its dead token).
+        // flecs >= 4.2 refuses to init a system over an existing one (older versions
+        // replaced its callback), so remove it first. Safe here: _install runs on the
+        // sim thread outside progress(), and that system is never mid-run now.
+        if (flecs::entity old = w.lookup("rpe::EcsMirror"); old && old.has(flecs::System))
+        {
+            old.destruct();
+        }
         auto token = _alive;
         _system = w.system("rpe::EcsMirror")
                       .kind(flecs::PostUpdate)
@@ -573,7 +606,9 @@ namespace rpe
                     searchProperties(rttr::instance(access), c.type, _search.text, found);
                     for (PropertyHit& h : found)
                     {
-                        _search.hits.push_back({ c.key, std::move(h.path), std::move(h.value) });
+                        QHash<QString, QStringList> names; // as text, read here (see NamedElement.h)
+                        collectNamedLabels(h.value, h.path, names);
+                        _search.hits.push_back({ c.key, std::move(h.path), std::move(h.value), h.matches, std::move(names) });
                     }
                 }
             }
@@ -673,6 +708,12 @@ namespace rpe
                 continue;
             }
 
+            // The entity id came from the GUI: check it's still a valid id before
+            // asking whether it's alive (ecs_is_alive asserts on a stale one).
+            if (s.entity == 0 || !ecs_is_valid(world.c_ptr(), static_cast<ecs_entity_t>(s.entity)))
+            {
+                continue;
+            }
             flecs::entity e = world.entity(s.entity);
             if (!e.is_alive())
             {
@@ -684,17 +725,43 @@ namespace rpe
                 structuralApplied = true;
                 continue;
             }
+            if (s.kind == MirrorChannel::StructuralKind::AddPair)
+            {
+                // Checked against flecs' trait rules first: a debug flecs aborts on a
+                // pair that breaks them, and the target may be gone by now.
+                QString why;
+                if (addPairChecked(world, e, static_cast<flecs::entity_t>(s.rawId),
+                                   static_cast<flecs::entity_t>(s.target), s.component, &why)
+                    != 0)
+                {
+                    structuralApplied = true;
+                }
+                else
+                {
+                    qWarning("rpe: pair not added: %s", qPrintable(why));
+                }
+                continue;
+            }
             // By-id form: exact, and the ONLY way to address a pair. Also used for
             // tag rows so a leaf-name collision can never remove the wrong thing.
             if (s.rawId != 0)
             {
+                const flecs::id_t rid = static_cast<flecs::id_t>(s.rawId);
                 if (s.kind == MirrorChannel::StructuralKind::AddComponent)
                 {
-                    e.add(static_cast<flecs::id_t>(s.rawId));
+                    // An id from the catalog: still a live component, and one that may
+                    // be added by itself (not a Relationship / Target)?
+                    if (ECS_IS_PAIR(rid) ? !ecs_id_is_valid(world.c_ptr(), rid)
+                                         : (!ecs_is_valid(world.c_ptr(), rid)
+                                            || !plainAddRejection(world, world.entity(rid)).isEmpty()))
+                    {
+                        continue;
+                    }
+                    e.add(rid);
                 }
                 else
                 {
-                    e.remove(static_cast<flecs::id_t>(s.rawId));
+                    e.remove(rid);
                 }
                 structuralApplied = true;
             }
@@ -703,7 +770,7 @@ namespace rpe
                 // bridgedOnly=false: the add catalog legitimately offers zero-size
                 // TAGS, which have no RTTR bridge (nothing to inspect, only add).
                 flecs::entity comp = findComponentEntity(world, s.component, /*bridgedOnly=*/false);
-                if (comp.is_valid())
+                if (comp.is_valid() && plainAddRejection(world, comp).isEmpty())
                 {
                     e.add(comp);
                     structuralApplied = true;
@@ -802,6 +869,7 @@ namespace rpe
             _ch->publishComponentRows(_lastCompRows);
             _ch->publishCatalogEntries(_lastCatalog);
             _ch->publishPrefabs(_lastPrefabs);
+            _ch->publishTargetCandidates(_lastTargets);
         }
 
         // Interest changed → reset per-leaf dedup so the new selection refreshes fully.
@@ -1100,25 +1168,31 @@ namespace rpe
             _catalogBridgeGen = catalogGen;
             const auto catT0 = std::chrono::steady_clock::now();
             // Addable = bridged data components + zero-size TAGS (presence markers
-            // need no bridge — there is nothing to inspect, only add/remove).
-            QVector<MirrorChannel::CatalogEntry> catalog;
-            for (const ComponentResolution& c : scanComponents(world))
-            {
-                if (c.bridged || c.tag)
-                {
-                    // Full scoped path so the GUI's add picker can group by namespace;
-                    // findComponentEntity accepts either the path or the leaf name.
-                    catalog.append({ c.path.isEmpty() ? c.name : c.path, c.tag });
-                }
-            }
-            std::sort(catalog.begin(), catalog.end(),
-                      [](const MirrorChannel::CatalogEntry& a, const MirrorChannel::CatalogEntry& b) {
-                          return a.path < b.path;
-                      });
+            // need no bridge — there is nothing to inspect, only add/remove) + the
+            // relationships, with their suggested targets. Full scoped paths, so the
+            // GUI's add picker can group by namespace.
+            AddCatalogOptions catOpts;
+            catOpts.pairRelations = in.pairRelations;
+            const QVector<MirrorChannel::CatalogEntry> catalog = buildAddCatalog(world, catOpts);
             if (catalog != _lastCatalog)
             {
                 _lastCatalog = catalog;
                 _ch->publishCatalogEntries(catalog);
+            }
+            // The targets "Other target…" offers — only while some relationship can
+            // take any entity (a OneOf one lists its own).
+            const bool anyOpenRelation = std::any_of(catalog.begin(), catalog.end(), [](const MirrorChannel::CatalogEntry& c) {
+                return c.pair != MirrorChannel::PairUse::None && !c.targetsFixed;
+            });
+            QVector<MirrorChannel::TargetEntry> targets;
+            if (anyOpenRelation)
+            {
+                targets = pairTargetCandidates(world);
+            }
+            if (targets != _lastTargets)
+            {
+                _lastTargets = targets;
+                _ch->publishTargetCandidates(targets);
             }
             _stats.lastCatalogMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - catT0).count();
             ++_stats.catalogScans;
@@ -1259,10 +1333,32 @@ namespace rpe
             }
         }
 
+        // ── Auto-pin rules → concrete targets ──────────────────────────────────────
+        // Re-resolved when the rules change and a few times a second, so an entity
+        // created (or destroyed and created again) is picked up by itself.
+        if (in.autoPinsChanged)
+        {
+            _autoRules = in.autoPins;
+        }
+        if (in.autoPinsChanged || !_autoRules.isEmpty() || !_autoTargets.isEmpty())
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (in.autoPinsChanged || in.resync || now >= _autoNext)
+            {
+                _autoNext = now + std::chrono::milliseconds(250);
+                QVector<MirrorChannel::AutoPinTarget> targets = _resolveAutoPins(world);
+                if (in.autoPinsChanged || in.resync || targets != _autoTargets)
+                {
+                    _autoTargets = std::move(targets);
+                    _ch->publishAutoPinTargets(_autoTargets);
+                }
+            }
+        }
+
         // ── Pinned watches (independent of the selection) ──────────────────────────
         // Apply queued pin edits, then mirror every pinned leaf — pins keep flowing
         // for entities/components that are NOT selected, feeding the watch widget.
-        if (!in.pinEdits.empty() || !in.pins.isEmpty())
+        if (!in.pinEdits.empty() || !in.pins.isEmpty() || !_autoTargets.isEmpty())
         {
             // A registry change (e.g. a plugin unregistering/registering its types on
             // unload/reload) can invalidate the cached pin types — an unregistered
@@ -1410,23 +1506,39 @@ namespace rpe
                 _lastPinStr.remove(dedupKey(k)); // force an echo of the applied value
             }
 
-            // The pin set changed → clear the dedup so newly pinned leaves publish
-            // immediately (and dropped ones stop occupying the cache).
-            if (in.pins != _lastPins)
+            // Everything watched: the pins, then the auto-pin targets not pinned too.
+            const int manualCount = in.pins.size();
+            QVector<MirrorChannel::PinKey> watched = in.pins;
+            for (const MirrorChannel::AutoPinTarget& t : _autoTargets)
             {
-                _lastPins = in.pins;
+                if (!in.pins.contains(t.key))
+                {
+                    watched.append(t.key);
+                }
+            }
+
+            // The watched set changed → clear the dedup so newly watched leaves
+            // publish immediately (and dropped ones stop occupying the cache).
+            if (watched != _lastPins || in.resync)
+            {
+                _lastPins = watched;
                 _lastPinStr.clear();
             }
 
             std::vector<MirrorChannel::PinValue> pinUpdates;
             QVector<MirrorChannel::PinKey> deadPins;
-            for (const MirrorChannel::PinKey& k : in.pins)
+            for (int wi = 0; wi < watched.size(); ++wi)
             {
+                const MirrorChannel::PinKey& k = watched[wi];
                 void* pp = nullptr;
                 rttr::type pt = rttr::type::get<void>();
                 uint64_t cid = 0;
                 if (!resolvePin(k, pp, pt, cid))
                 {
+                    if (wi >= manualCount)
+                    {
+                        continue; // an auto-pin target: the next resolve drops it
+                    }
                     // The pin didn't resolve. Report it as DEAD only when its target is
                     // provably GONE — the entity was destroyed, or the component was
                     // removed from a still-living entity — so the watch widget can drop
@@ -1459,18 +1571,27 @@ namespace rpe
                 }
                 rttr::instance pinst(access);
                 rttr::variant val = bridge::getValueByPath(pinst, k.path);
+                const QString kk = dedupKey(k);
                 if (!val.is_valid())
                 {
+                    // The component is there, the path isn't (an index past the end, a
+                    // map key gone…): say so once, rather than leave the watch showing
+                    // the last value as if it were current.
+                    if (_lastPinStr.value(kk) != kPinMissing)
+                    {
+                        _lastPinStr.insert(kk, kPinMissing);
+                        pinUpdates.push_back({ k, rttr::variant(), true, QString() });
+                    }
                     continue;
                 }
-                const QString kk = dedupKey(k);
-                const QString s = TypeRenderer::toDisplayString(val);
+                // A whole array / struct is compared by its content (a leaf: its text).
+                const QString s = TypeRenderer::summaryString(val);
                 if (_lastPinStr.value(kk) == s)
                 {
                     continue;
                 }
                 _lastPinStr.insert(kk, s);
-                pinUpdates.push_back({ k, std::move(val) });
+                pinUpdates.push_back({ k, std::move(val), false, s }); // the text made here, not from the copy
             }
             if (!pinUpdates.empty())
             {
@@ -1553,11 +1674,7 @@ namespace rpe
                     {
                         return;
                     }
-                    const flecs::entity tgt = id.second();
-                    const char* tn = tgt.name();
-                    const QString target = (tn && tn[0] != '\0')
-                        ? QString::fromUtf8(tn)
-                        : QStringLiteral("#%1").arg(static_cast<qulonglong>(tgt.id()));
+                    const QString target = pairTargetName(id.second());
 
                     const ecs_entity_t tid = ecs_get_typeid(world.c_ptr(), id.raw_id());
                     if (tid != 0)
@@ -1580,7 +1697,7 @@ namespace rpe
                         }
                     }
                     _selRows.append({ relPath, target, MirrorChannel::RowKind::Pair,
-                                      static_cast<qulonglong>(id.raw_id()) });
+                                      static_cast<qulonglong>(id.raw_id()), QString() });
                     return;
                 }
                 if (!id.is_entity())
@@ -1605,7 +1722,7 @@ namespace rpe
                 if (!cd || cd->size <= 0)
                 {
                     _selRows.append({ qn, QString(), MirrorChannel::RowKind::Tag,
-                                      static_cast<qulonglong>(id.raw_id()) });
+                                      static_cast<qulonglong>(id.raw_id()), QString() });
                     return;
                 }
                 // Identify the component by its FULL scoped path ("game.Transform"),
@@ -1621,7 +1738,7 @@ namespace rpe
                 _selCompIds.append(id.raw_id());
                 _selTypes.push_back(dt);
                 _selRows.append({ qn, QString(), MirrorChannel::RowKind::Data,
-                                  static_cast<qulonglong>(id.raw_id()) });
+                                  static_cast<qulonglong>(id.raw_id()), QString() });
             });
         }
         if (_selRows != _lastCompRows)
@@ -1685,12 +1802,152 @@ namespace rpe
                 continue;
             }
             _lastValueStr.insert(p, s);
-            updates.push_back({ p, std::move(val), entity, component });
+            // Named elements (rpe/core/NamedElement.h): a name read alone goes as text
+            // when it's a view into this thread's memory, and the names inside an
+            // array / struct go along as text.
+            if (isNamedLabelPath(t, p))
+            {
+                val = ownedText(val);
+            }
+            QHash<QString, QStringList> names;
+            collectNamedLabels(val, p, names);
+            updates.push_back({ p, std::move(val), entity, component, std::move(names) });
         }
         if (!updates.empty())
         {
             _ch->publishValues(std::move(updates));
         }
+    }
+
+    QVector<MirrorChannel::AutoPinTarget> EcsMirror::_resolveAutoPins(const flecs::world& world)
+    {
+        QVector<MirrorChannel::AutoPinTarget> out;
+        if (_autoRules.isEmpty() || !_haveQuery)
+        {
+            return out;
+        }
+        // Bridged DATA components (path, leaf, type) — rebuilt only when a component
+        // type appears or the bridge registry changes.
+        const QPair<int, uint64_t> state { _componentQuery.count(), TypeBridge::registryGeneration() };
+        if (state != _autoCompsState)
+        {
+            _autoCompsState = state;
+            _autoComps.clear();
+            _componentQuery.each([&](flecs::entity comp) {
+                const char* cn = comp.name();
+                if (!cn || cn[0] == '\0')
+                {
+                    return;
+                }
+                const flecs::Component* cd = comp.try_get<flecs::Component>();
+                if (!cd || cd->size <= 0)
+                {
+                    return; // tags have no fields to watch
+                }
+                const flecs::string dot = comp.path(".", "");
+                if (!dot.c_str())
+                {
+                    return;
+                }
+                const QString path = QString::fromUtf8(dot.c_str());
+                if (isFlecsBuiltinPath(path))
+                {
+                    return;
+                }
+                const rttr::type t = TypeBridge::resolveByName(dot.c_str());
+                if (!t.is_valid())
+                {
+                    return;
+                }
+                const flecs::string scoped = comp.path("::", "");
+                _autoComps.push_back({ comp.raw_id(), path, QString::fromUtf8(scoped.c_str() ? scoped.c_str() : dot.c_str()),
+                                       QString::fromUtf8(cn), t });
+            });
+        }
+
+        // A rule's field must exist on the component's DECLARED type (an [index] /
+        // {name} segment is taken on trust: it is resolved per value, like a pin's).
+        const auto hasField = [](rttr::type t, const QString& field) {
+            for (const QString& seg : field.split(QLatin1Char('.'), Qt::SkipEmptyParts))
+            {
+                if (seg.startsWith(QLatin1Char('[')) || seg.startsWith(QLatin1Char('{')))
+                {
+                    return true;
+                }
+                const rttr::property p = TypeRenderer::rawType(t).get_property(seg.toStdString());
+                if (!p.is_valid())
+                {
+                    return false;
+                }
+                t = p.get_type();
+            }
+            return true;
+        };
+
+        constexpr int kMaxTargets = 2000; // a '*' rule on a common component stays bounded
+        QSet<QString> seen;
+        ecs_world_t* w = const_cast<ecs_world_t*>(world.c_ptr());
+        for (int ri = 0; ri < _autoRules.size() && out.size() < kMaxTargets; ++ri)
+        {
+            const MirrorChannel::AutoPinRule& r = _autoRules[ri];
+            if (r.component.trimmed().isEmpty() || r.field.trimmed().isEmpty())
+            {
+                continue;
+            }
+            for (const AutoPinComp& c : _autoComps)
+            {
+                using Rule = MirrorChannel::AutoPinRule;
+                if (!Rule::matches(r.component, c.path) && !Rule::matches(r.component, c.leaf)
+                    && !Rule::matches(r.component, c.scoped))
+                {
+                    continue;
+                }
+                {
+                    TypeUseScope scope; // the type may belong to a plugin
+                    if (!hasField(c.type, r.field))
+                    {
+                        continue;
+                    }
+                }
+                ecs_iter_t it = ecs_each_id(w, c.id);
+                while (ecs_each_next(&it))
+                {
+                    for (int i = 0; i < it.count; ++i)
+                    {
+                        const ecs_entity_t e = it.entities[i];
+                        if (ecs_has_id(w, e, EcsPrefab) || out.size() >= kMaxTargets)
+                        {
+                            continue;
+                        }
+                        const QString label = entityLabel(world.entity(e));
+                        if (!Rule::matches(r.entity, label))
+                        {
+                            continue;
+                        }
+                        MirrorChannel::AutoPinTarget t;
+                        t.key = { static_cast<qulonglong>(e), c.path, r.field, 0 };
+                        const QString kk = QStringLiteral("%1|%2|%3").arg(t.key.entity).arg(c.path, r.field);
+                        if (seen.contains(kk))
+                        {
+                            continue; // two rules for one field: the first one owns it
+                        }
+                        seen.insert(kk);
+                        t.entityLabel = label;
+                        t.rule = ri;
+                        out.append(std::move(t));
+                    }
+                }
+            }
+        }
+        // A stable order, so "unchanged" compares equal pump to pump.
+        std::sort(out.begin(), out.end(), [](const MirrorChannel::AutoPinTarget& a, const MirrorChannel::AutoPinTarget& b) {
+            if (a.key.entity != b.key.entity)
+                return a.key.entity < b.key.entity;
+            if (a.rule != b.rule)
+                return a.rule < b.rule;
+            return a.key.component < b.key.component;
+        });
+        return out;
     }
 
 } // namespace rpe

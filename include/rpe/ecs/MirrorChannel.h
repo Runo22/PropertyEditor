@@ -59,6 +59,10 @@ namespace rpe
             // exists on the new one. 0 / empty = unknown (accept).
             qulonglong entity = 0;
             QString component;
+            // The names of the named-element arrays in `value`, as text, by array
+            // path (see rpe/core/NamedElement.h): read on the simulation thread — a
+            // string_view / const char* name in `value` points into its memory.
+            QHash<QString, QStringList> names;
         };
 
         // A value edit, addressed to the entity + component it was MADE on. The target
@@ -113,14 +117,65 @@ namespace rpe
             }
         };
 
-        // Add-component catalog entry (tag == zero-size component: addable, no data).
+        // A suggested target for a relationship in the add picker.
+        struct PairTarget
+        {
+            qulonglong id = 0; // the target entity (generation included)
+            QString path;      // its full path ("elements.Fire"), or "#<id>" if unnamed
+            bool operator==(const PairTarget& o) const
+            {
+                return id == o.id && path == o.path;
+            }
+            bool operator!=(const PairTarget& o) const
+            {
+                return !(*this == o);
+            }
+        };
+
+        // A candidate for a pair's target in the add picker's "Other target…" step.
+        struct TargetEntry
+        {
+            qulonglong id = 0;        // the entity (generation included)
+            QString path;             // its full path
+            bool carriesData = false; // a component with data, registered with rpe
+            bool tag = false;         // a component without data (else a plain entity)
+            bool operator==(const TargetEntry& o) const
+            {
+                return id == o.id && path == o.path && carriesData == o.carriesData && tag == o.tag;
+            }
+            bool operator!=(const TargetEntry& o) const
+            {
+                return !(*this == o);
+            }
+        };
+
+        // How the add picker offers a catalog entry.
+        enum class PairUse : quint8
+        {
+            None, // added by itself only
+            Only, // a relationship: added as a pair, never by itself
+            Also, // either — by itself, or as a pair
+        };
+
+        // Add-component catalog entry (tag == zero-size component or plain entity:
+        // addable, no data). A RELATIONSHIP entry (pair != None) also carries the
+        // targets to suggest; any other target can still be picked or typed.
         struct CatalogEntry
         {
             QString path;
             bool tag = false;
+            qulonglong id = 0; // the component / relationship entity (generation included)
+            PairUse pair = PairUse::None;
+            bool exclusive = false;      // flecs Exclusive: a new target replaces the old one
+            bool carriesData = false;    // the relationship itself has data (else a pair's data is its target's)
+            bool targetsFixed = false;   // flecs OneOf: only `targets` are valid
+            QVector<PairTarget> targets; // suggestions (OneOf children, or targets in use)
+            bool moreTargets = false;    // `targets` was cut at the suggestion limit
             bool operator==(const CatalogEntry& o) const
             {
-                return path == o.path && tag == o.tag;
+                return path == o.path && tag == o.tag && id == o.id && pair == o.pair && exclusive == o.exclusive
+                    && carriesData == o.carriesData && targetsFixed == o.targetsFixed && targets == o.targets
+                    && moreTargets == o.moreTargets;
             }
             bool operator!=(const CatalogEntry& o) const
             {
@@ -166,10 +221,56 @@ namespace rpe
                 return entity == o.entity && component == o.component && path == o.path;
             }
         };
+        // An AUTO-PIN rule: watch `field` on EVERY entity that has a component
+        // matching `component` — including entities created later, or destroyed and
+        // created again. Rules are resolved producer-side (the GUI never needs the
+        // full entity list); see setAutoPins / pollAutoPinTargets.
+        struct AutoPinRule
+        {
+            // Component name, '*' and '?' allowed. Matched against the full scoped
+            // path ("game.FlightData") and the leaf name ("FlightData"), so
+            // "ExtU_HURJET_*_T" survives a model version in the type name.
+            QString component;
+            QString field;  // property dot-path inside the component ("pos.x")
+            QString entity; // entity-name pattern ('*', '?'); empty = every entity
+            bool operator==(const AutoPinRule& o) const
+            {
+                return component == o.component && field == o.field && entity == o.entity;
+            }
+            bool operator!=(const AutoPinRule& o) const
+            {
+                return !(*this == o);
+            }
+            // Wildcard match used for both names: '*' any run, '?' one character,
+            // case-insensitive, whole text. An empty pattern matches everything.
+            static bool matches(const QString& pattern, const QString& text);
+        };
+        // One concrete watch an auto-pin rule resolved to right now.
+        struct AutoPinTarget
+        {
+            PinKey key;          // rawId 0: rules address plain components
+            QString entityLabel; // as the entity list shows it
+            int rule = -1;       // index into the rule list it came from
+            bool operator==(const AutoPinTarget& o) const
+            {
+                return key == o.key && entityLabel == o.entityLabel && rule == o.rule;
+            }
+            bool operator!=(const AutoPinTarget& o) const
+            {
+                return !(*this == o);
+            }
+        };
         struct PinValue
         {
             PinKey key;
             rttr::variant value;
+            // The component is there but the path isn't, for now: an index past the
+            // array's end, a map key that's gone, an empty pointer on the way. Sent
+            // once; a value follows when the path resolves again. (`value` invalid.)
+            bool missing = false;
+            // What the watch shows, made on the simulation thread: the value's text,
+            // or a whole array / struct's summary (TypeRenderer::summaryString).
+            QString text;
         };
 
         // ── Search all components ────────────────────────────────────────────────
@@ -182,6 +283,8 @@ namespace rpe
             QString component; // the component's selection key
             QString path;      // row path inside it
             rttr::variant value;
+            int matches = 1;   // rows it stands for (a container: its matching rows)
+            QHash<QString, QStringList> names; // as ValueUpdate::names (paths inside the component)
         };
         struct SearchResults
         {
@@ -224,19 +327,28 @@ namespace rpe
         {
             AddComponent,
             RemoveComponent,
-            SpawnPrefab,  // instantiate a new entity from a prefab (rawId = prefab id)
-            DestroyEntity // delete an entity outright (entity = the one to destroy)
+            SpawnPrefab,   // instantiate a new entity from a prefab (rawId = prefab id)
+            DestroyEntity, // delete an entity outright (entity = the one to destroy)
+            AddPair        // add (rawId, target) — target by id, else by path (component)
         };
         struct StructuralEdit
         {
             StructuralKind kind;
             qulonglong entity = 0;
-            QString component;    // by-name form (empty when rawId is used)
-            qulonglong rawId = 0; // by-id form — required for pairs, exact for tags
+            QString component;    // by-name form (empty when rawId is used); AddPair: target path
+            qulonglong rawId = 0; // by-id form — required for pairs, exact for tags; AddPair: relation
+            qulonglong target = 0; // AddPair: the target entity (0 = look `component` up)
         };
         void queueStructural(StructuralKind kind, qulonglong entity, const QString& component);
         // By flecs id — the only way to address a PAIR, and unambiguous for tags.
         void queueStructuralById(StructuralKind kind, qulonglong entity, qulonglong rawId);
+        // Add the pair (relation, target) to `entity`. Ids carry their generation, so
+        // a target deleted (and its id recycled) since the GUI saw it is refused, not
+        // swapped for another entity. With target 0, `targetPath` is looked up instead
+        // ("elements.Fire", "elements::Fire" or "#<id>"). The producer checks flecs'
+        // rules (Relationship / Target / OneOf) first and skips a pair that breaks
+        // them — a debug flecs build would abort on it.
+        void queueAddPair(qulonglong entity, qulonglong relation, qulonglong target, const QString& targetPath = QString());
         // Spawn a new entity from prefab `prefabId` (producer runs is_a + configurator).
         void queueSpawnPrefab(qulonglong prefabId);
         // Destroy `entity` on the simulation thread.
@@ -246,6 +358,10 @@ namespace rpe
         // the first of these it carries). Also drives which prefabs the "add entity"
         // picker offers, alongside the existing required-component filter.
         void setPrefabGroupTags(const QStringList& tags);
+
+        // Relationships the add picker offers as pairs besides those it finds itself
+        // (see EntityComponentBrowser::Settings::pairRelations).
+        void setPairRelations(const QStringList& names);
 
         // ── GUI thread: pinned watches ───────────────────────────────────────────
         // Replace the full pin set (atomic swap; the producer reads it next pump).
@@ -262,6 +378,13 @@ namespace rpe
         // that is merely temporarily unresolvable — e.g. its bridge hasn't registered
         // yet — is NOT reported here.)
         QVector<PinKey> pollDeadPins();
+        // Replace the auto-pin rules. The producer resolves them to concrete targets
+        // (re-checked a few times a second, so new entities show up by themselves)
+        // and mirrors their values like pins; their values arrive via pollPinValues.
+        void setAutoPins(const QVector<AutoPinRule>& rules);
+        // The targets the rules resolve to now. True if changed since the last poll
+        // (always true once after setAutoPins).
+        bool pollAutoPinTargets(QVector<AutoPinTarget>& out);
 
         // ── GUI thread: results ──────────────────────────────────────────────────
         bool pollEntities(QVector<EntityEntry>& out);
@@ -274,6 +397,9 @@ namespace rpe
         bool pollCatalogEntries(QVector<CatalogEntry>& out);
         // Spawnable prefabs for the "add entity" picker. True if changed since last poll.
         bool pollPrefabs(QVector<PrefabEntry>& out);
+        // What a relationship's "Other target…" offers (see pairTargetCandidates in
+        // ComponentScan.h). Published with the catalog. True if changed since the last poll.
+        bool pollTargetCandidates(QVector<TargetEntry>& out);
 
         // True until the producing EcsMirror is destroyed.
         bool producerAlive() const
@@ -289,9 +415,12 @@ namespace rpe
             QString required;
             QStringList paths;
             QStringList prefabGroups;                             // prefab grouping tags
-            std::vector<EditRequest> edits;                       // drained
+            QStringList pairRelations;                            // declared relationships
+            std::vector<EditRequest> edits;                      // drained
             std::vector<StructuralEdit> structurals;              // drained
             QVector<PinKey> pins;                                 // current pin set
+            QVector<AutoPinRule> autoPins;                        // current auto-pin rules
+            bool autoPinsChanged = false; // setAutoPins since the last intent → resolve + publish now
             std::vector<std::pair<PinKey, rttr::variant>> pinEdits; // drained
             bool resync = false; // consumer reset its view → resend everything
             bool catalogRefresh = false; // rescan catalog + prefabs now
@@ -308,9 +437,11 @@ namespace rpe
         // Report pins whose target no longer exists (entity destroyed / component
         // removed). Coalesced producer-side by pin identity.
         void publishDeadPins(const QVector<PinKey>& keys);
+        void publishAutoPinTargets(const QVector<AutoPinTarget>& targets);
         void publishCatalog(const QStringList& catalog); // legacy → non-tag entries
         void publishCatalogEntries(const QVector<CatalogEntry>& entries);
         void publishPrefabs(const QVector<PrefabEntry>& prefabs);
+        void publishTargetCandidates(const QVector<TargetEntry>& targets);
         void publishSearchResults(SearchResults&& results);
         void markProducerGone()
         {
@@ -326,9 +457,12 @@ namespace rpe
         QStringList _inPaths;
         QString _required;
         QStringList _prefabGroups;
+        QStringList _pairRelations;
         std::vector<EditRequest> _edits;
         std::vector<StructuralEdit> _structurals;
         QVector<PinKey> _pins;
+        QVector<AutoPinRule> _autoPins;
+        bool _autoPinsChanged = false;
         std::vector<std::pair<PinKey, rttr::variant>> _pinEdits;
         bool _resync = false; // set by requestResync(), drained by takeIntent()
         qulonglong _searchEntity = 0;
@@ -345,6 +479,8 @@ namespace rpe
         bool _outCatalogDirty = false;
         QVector<PrefabEntry> _outPrefabs;
         bool _outPrefabsDirty = false;
+        QVector<TargetEntry> _outTargets;
+        bool _outTargetsDirty = false;
         // Keyed by path: keeps only the latest value per leaf, so a stalled/hidden
         // consumer can't make this grow unbounded.
         QHash<QString, ValueUpdate> _outValues; // coalesced by path; carries its target
@@ -352,6 +488,8 @@ namespace rpe
         QHash<QString, PinValue> _outPinValues;
         // Pins whose target vanished, coalesced by the same key (drained by the GUI).
         QHash<QString, PinKey> _outDeadPins;
+        QVector<AutoPinTarget> _outAutoTargets;
+        bool _outAutoTargetsDirty = false;
         SearchResults _outSearch; // latest complete search round
         bool _outSearchDirty = false;
 

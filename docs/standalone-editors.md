@@ -126,6 +126,7 @@ editor->edit(myObject);                        // VariantEditor, in-place
 propertyEditor->editObject(myObject);          // bind + WriteBack + provider
 
 editor->setReadOnly(true);                     // inspector-only mode
+editor->setTypeLabelVisible(false);            // hide the bold type-name line on top
 editor->editor()->setToolbarVisible(false);    // hide filter/reset row
 editor->setStyleSheet(rpe::darkStyleSheet());  // the built-in dark theme
 ```

@@ -1,4 +1,5 @@
 #include "rpe/gui/PropertyModel.h"
+#include "rpe/core/NamedElement.h"
 
 #include "rpe/core/ReadOnly.h"
 #include "rpe/core/TypeBridge.h"
@@ -23,6 +24,15 @@ namespace rpe
     // ── metadata helpers ──────────────────────────────────────────────────────────
     namespace
     {
+
+        // True for a variant holding a null raw pointer of any type. RTTR has no
+        // public null test that works without the pointee type (can_convert and
+        // rttr::instance dereference it); a pointer variant stores the pointer
+        // itself, so its bits are read as void*.
+        bool isNullPointer(const rttr::variant& v)
+        {
+            return v.get_type().is_pointer() && v.get_value<void*>() == nullptr;
+        }
 
         // RTTR has no public default/invalid property constructor; querying a missing
         // property on `void` yields a copyable invalid property we use as a sentinel.
@@ -100,6 +110,7 @@ namespace rpe
         : QAbstractItemModel(parent)
     {
         qRegisterMetaType<rttr::variant>("rttr::variant");
+        _namedGen = TypeBridge::namedElementGeneration();
         _resetRoot();
         _releaseHandle = addTypeReleaseHandler(
             [this](const std::vector<rttr::type>& released) { _onTypesReleased(released); });
@@ -376,6 +387,13 @@ namespace rpe
         {
             _collectNodes(child, out);
         }
+        for (auto* field : { node->rowLabel(), node->rowValue() })
+        {
+            if (field)
+            {
+                _collectNodes(field, out);
+            }
+        }
     }
 
     void PropertyModel::_forgetNodes(PropertyNode* node)
@@ -383,6 +401,13 @@ namespace rpe
         for (auto* child : node->children())
         {
             _forgetNodes(child);
+        }
+        for (auto* field : { node->rowLabel(), node->rowValue() })
+        {
+            if (field)
+            {
+                _forgetNodes(field);
+            }
         }
         _nodeByPath.remove(node->path());
     }
@@ -392,6 +417,7 @@ namespace rpe
     void PropertyModel::refresh(const rttr::instance& obj)
     {
         TypeUseScope scope; // see rpe/core/TypeRelease.h
+        syncNamedElements();
         if (!obj.is_valid() || !_root || _grouped) // a grouped view is fed by path
 
         {
@@ -430,16 +456,40 @@ namespace rpe
             {
                 return;
             }
-            rttr::variant mutableParent = val;
+            // A null pointer (an empty shared_ptr / raw pointer field) has no fields
+            // to read: its children get "no value", as reading through it would give
+            // — without building an rttr::instance on it (that binds a reference to
+            // the null pointee).
+            const bool isNull = isNullPointer(val);
+            rttr::variant mutableParent = isNull ? rttr::variant() : val;
             rttr::instance nested(mutableParent);
+            const auto read = [&](PropertyNode* n) { return isNull ? rttr::variant() : n->prop().get_value(nested); };
             for (auto* child : node->children())
             {
-                _refreshNode(child, child->prop().get_value(nested));
+                _refreshNode(child, read(child));
+            }
+            // A named element's own fields. Its name comes from the source as text
+            // when the source gave it (the mirror does: a string_view / const char*
+            // name points into simulation memory) — otherwise it's read here.
+            if (PropertyNode* value = node->rowValue())
+            {
+                _refreshNode(value, read(value));
+            }
+            if (PropertyNode* label = node->rowLabel(); label && !label->hasLocalEdit())
+            {
+                const QStringList given = node->parent() ? _givenLabels.value(node->parent()->path()) : QStringList();
+                const int i = node->row();
+                label->setLiveValue(i >= 0 && i < given.size() ? rttr::variant(given[i]) : read(label));
+                _syncNamedRow(node);
             }
         }
         else
         {
             node->setLiveValue(val);
+            if (node->isRowField() && node == node->parent()->rowLabel())
+            {
+                _syncNamedRow(node->parent()); // the name alone came in (a reorder)
+            }
         }
     }
 
@@ -591,11 +641,159 @@ namespace rpe
         }
     }
 
+    void PropertyModel::_shapeNamedElement(PropertyNode* elem, const NamedElement& named)
+    {
+        // The name field and — when it's a plain value — the value field leave the
+        // child rows and become the row's own fields (see PropertyNode::rowLabel).
+        PropertyNode* label = nullptr;
+        PropertyNode* value = nullptr;
+        auto& ch = elem->children();
+        for (int i = ch.size() - 1; i >= 0; --i)
+        {
+            PropertyNode* c = ch[i];
+            if (c->prop() == named.label)
+            {
+                label = c;
+                ch.removeAt(i);
+            }
+            else if (named.value.is_valid() && c->prop() == named.value && !c->isExpandable())
+            {
+                value = c;
+                ch.removeAt(i);
+            }
+        }
+        elem->setRowFields(label, value);
+        elem->setExpandable(!ch.isEmpty()); // no other fields: a plain "name   value" row
+    }
+
+    void PropertyModel::_syncNamedRow(PropertyNode* elem)
+    {
+        // The row's name: its label field's text — "[3]" until there is one.
+        const PropertyNode* label = elem->rowLabel();
+        const rttr::variant v = label ? label->liveValue() : rttr::variant();
+        const QString text = v.is_valid() ? TypeRenderer::toDisplayString(v) : QString();
+        const QString shown = text.isEmpty() ? elem->name() : text;
+        if (elem->displayName() != shown)
+        {
+            elem->setDisplayName(shown);
+            elem->setCachedDisplay(QString());
+            const QModelIndex idx = _indexFromNode(elem, 0);
+            if (idx.isValid())
+            {
+                emit dataChanged(idx, idx, { Qt::DisplayRole });
+            }
+        }
+    }
+
+    void PropertyModel::_scheduleCatchUp(const QString& path)
+    {
+        // Queued: this runs from inside an editor's commit / close, and the catch-up
+        // may delete that editor's row.
+        QMetaObject::invokeMethod(this, [this, path] { _catchUpResizes(path); }, Qt::QueuedConnection);
+    }
+
+    void PropertyModel::_catchUpResizes(const QString& path)
+    {
+        // A resize _refreshSequential/_refreshAssociative held back while an
+        // element was being edited / frozen is applied from the array's latest
+        // value (kept on its node meanwhile) — a mirror sends an unchanged array
+        // only once, so waiting for the next value could wait forever.
+        TypeUseScope scope; // see rpe/core/TypeRelease.h
+        const auto isContainer = [](const PropertyNode* n) {
+            return TypeRenderer::isSequential(n->type()) || TypeRenderer::isAssociative(n->type());
+        };
+        // Only when a resize is really pending below: refreshing from the array's
+        // value otherwise would briefly undo an edit the mirror hasn't echoed yet.
+        std::function<bool(const PropertyNode*)> pending = [&](const PropertyNode* n) {
+            if (isContainer(n))
+            {
+                const rttr::variant v = TypeRenderer::unwrap(n->liveValue());
+                int size = -1;
+                if (v.is_valid() && v.is_sequential_container())
+                {
+                    size = static_cast<int>(v.create_sequential_view().get_size());
+                }
+                else if (v.is_valid() && v.is_associative_container())
+                {
+                    size = static_cast<int>(v.create_associative_view().get_size());
+                }
+                if (size >= 0 && size != n->arraySize())
+                {
+                    return true;
+                }
+            }
+            for (const PropertyNode* c : n->children())
+            {
+                if (pending(c))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto catchUp = [&](PropertyNode* top) {
+            const rttr::variant live = top->liveValue();
+            if (live.is_valid() && !_anyDescendantLocallyEdited(top) && pending(top))
+            {
+                _refreshNode(top, live);
+            }
+        };
+        const auto outermost = [&](PropertyNode* n) {
+            PropertyNode* top = nullptr;
+            for (; n && n != _root.get(); n = n->parent())
+            {
+                if (isContainer(n))
+                {
+                    top = n;
+                }
+            }
+            return top;
+        };
+        if (path.isEmpty())
+        {
+            // Outermost arrays never nest, so one's rebuild can't free another.
+            QVector<PropertyNode*> tops;
+            for (auto* node : std::as_const(_nodeByPath))
+            {
+                if (isContainer(node) && outermost(node) == node)
+                {
+                    tops.append(node);
+                }
+            }
+            for (PropertyNode* top : std::as_const(tops))
+            {
+                catchUp(top);
+            }
+            return;
+        }
+        // The nearest node still there (the path itself may be gone with its row).
+        QString p = path;
+        PropertyNode* node = _findNode(p);
+        while (!node && !p.isEmpty())
+        {
+            const int cut = p.lastIndexOf(QLatin1Char('.'));
+            p = cut > 0 ? p.left(cut) : QString();
+            node = p.isEmpty() ? nullptr : _findNode(p);
+        }
+        // The outermost array / map above it: refreshing that re-syncs everything below.
+        if (PropertyNode* top = outermost(node))
+        {
+            catchUp(top);
+        }
+    }
+
     bool PropertyModel::_anyDescendantLocallyEdited(const PropertyNode* node)
     {
         for (const auto* child : node->children())
         {
             if (child->hasLocalEdit() || _anyDescendantLocallyEdited(child))
+            {
+                return true;
+            }
+        }
+        for (const auto* field : { node->rowLabel(), node->rowValue() })
+        {
+            if (field && field->hasLocalEdit())
             {
                 return true;
             }
@@ -628,6 +826,7 @@ namespace rpe
             beginInsertRows(nodeIdx, 0, newSz - 1);
             const rttr::type elemType = view.get_value_type();
             const bool expand = TypeRenderer::isExpandable(elemType);
+            const NamedElement named = namedElement(elemType); // one row per element, by name
             for (int i = 0; i < newSz; ++i)
             {
                 const QString elemName = QStringLiteral("[%1]").arg(i);
@@ -644,6 +843,10 @@ namespace rpe
                 if (expand && !TypeRenderer::isSequential(elemType))
                 {
                     _buildTree(elem, elemType, elemPath);
+                    if (named.isValid())
+                    {
+                        _shapeNamedElement(elem, named);
+                    }
                     // Register the struct's sub-fields by path too — otherwise a leaf
                     // like "items.[0].v" is unreachable by _findNode, so a mirrored
                     // per-leaf update (setPropertyValue) for it is silently dropped and
@@ -676,16 +879,95 @@ namespace rpe
         }
     }
 
+    void PropertyModel::setPropertyValue(const QString& path, rttr::variant val, const QHash<QString, QStringList>& names)
+    {
+        {
+            QMutexLocker lk(&_pendingMutex);
+            _pendingUpdates.insert(path, std::move(val));
+            for (auto it = names.cbegin(); it != names.cend(); ++it)
+            {
+                _pendingLabels.insert(it.key(), it.value());
+            }
+        }
+        if (!_flushScheduled.exchange(true, std::memory_order_acq_rel))
+        {
+            QMetaObject::invokeMethod(this, &PropertyModel::_flushPending, Qt::QueuedConnection);
+        }
+    }
+
     void PropertyModel::_flushPending()
     {
         TypeUseScope scope; // see rpe/core/TypeRelease.h
         _flushScheduled.store(false, std::memory_order_release);
         QHash<QString, rttr::variant> batch;
+        QHash<QString, QStringList> names;
         {
             QMutexLocker lk(&_pendingMutex);
             batch.swap(_pendingUpdates);
+            names.swap(_pendingLabels);
         }
+        for (auto it = names.cbegin(); it != names.cend(); ++it)
+        {
+            _givenLabels.insert(it.key(), it.value()); // before the values that use them
+        }
+        syncNamedElements();
         _applyBatch(batch);
+    }
+
+    void PropertyModel::syncNamedElements()
+    {
+        const quint64 gen = TypeBridge::namedElementGeneration();
+        if (gen == _namedGen)
+        {
+            return;
+        }
+        _namedGen = gen;
+        TypeUseScope scope; // see rpe/core/TypeRelease.h
+        // A type was (un)marked: every array lays its rows out again — from its latest
+        // value, as a mirror won't resend one that hasn't changed. A mismatched size
+        // is what makes _refreshSequential rebuild (deferred, as ever, while one of
+        // its elements is being edited).
+        for (PropertyNode* node : std::as_const(_nodeByPath))
+        {
+            if (TypeRenderer::isSequential(node->type()) && node->arraySize() >= 0)
+            {
+                node->setArraySize(-2);
+            }
+        }
+        _catchUpResizes(QString());
+    }
+
+    QString PropertyModel::_stablePath(const PropertyNode* node) const
+    {
+        // Each named element above (or at) the row addressed by its NAME — "[1]"
+        // becomes "{armor}" — so a pin follows the element, not the index. Only for
+        // a name that is unique in its array and addressable (no '.', no '}').
+        QString path = node ? node->path() : QString();
+        for (const PropertyNode* n = node; n && n != _root.get(); n = n->parent())
+        {
+            if (!n->rowLabel() || !n->parent())
+            {
+                continue;
+            }
+            const QString name = n->displayName();
+            if (name == n->name() || name.contains(QLatin1Char('.')) || name.contains(QLatin1Char('}')))
+            {
+                continue; // no name (yet), or one a path can't carry
+            }
+            int same = 0;
+            for (const PropertyNode* sib : n->parent()->children())
+            {
+                same += sib->rowLabel() && sib->displayName() == name ? 1 : 0;
+            }
+            if (same != 1)
+            {
+                continue;
+            }
+            const QString base = n->path();
+            const QString parentPath = n->parent()->path();
+            path = parentPath + QStringLiteral(".{") + name + QLatin1Char('}') + path.mid(base.size());
+        }
+        return path;
     }
 
     void PropertyModel::_applyBatch(const QHash<QString, rttr::variant>& batch)
@@ -739,7 +1021,17 @@ namespace rpe
         for (int i = 0; i < ch.size(); ++i)
         {
             auto* node = ch[i];
-            if (node->isDirty())
+            // A named element's row shows its row fields: they make it dirty too.
+            bool fieldsDirty = false;
+            for (auto* field : { node->rowLabel(), node->rowValue() })
+            {
+                if (field && field->isDirty())
+                {
+                    field->clearDirty();
+                    fieldsDirty = true;
+                }
+            }
+            if (node->isDirty() || fieldsDirty)
             {
                 node->clearDirty();
                 subtreeDirty = true;
@@ -815,6 +1107,7 @@ namespace rpe
         const auto idx = _indexFromNode(node);
         emit dataChanged(idx, idx.siblingAtColumn(columnCount() - 1));
         emit localEditsChanged();
+        _scheduleCatchUp(path); // an array resize it was holding back
     }
 
     void PropertyModel::resetAll()
@@ -835,6 +1128,7 @@ namespace rpe
         {
             emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
             emit localEditsChanged();
+            _scheduleCatchUp(QString()); // every array
         }
     }
 
@@ -1020,6 +1314,7 @@ namespace rpe
             _editSink(node->path(), newVal);
             emit propertyEdited(node->path(), node->liveValue());
             emit localEditsChanged();
+            _scheduleCatchUp(node->path()); // an array resize the open editor held back
             return true;
         }
 
@@ -1030,6 +1325,7 @@ namespace rpe
         {
             bool wrote = false;
             bool released = false;
+            bool gone = false;
             {
                 // The provider may hand back a pointer into data owned by another
                 // thread; the whole provider+write+read-back sequence runs under the
@@ -1056,6 +1352,13 @@ namespace rpe
                         node->setLiveValue(actual.is_valid() ? actual : bridge::coerce(newVal, node->type()));
                         wrote = true;
                     }
+                    else if (inst.is_valid() && !bridge::getValueByPath(inst, relPath).is_valid())
+                    {
+                        // The target is gone — an array element whose index went
+                        // away while its editor was open, a map key removed. There
+                        // is nothing to keep a draft OF: drop the edit.
+                        gone = true;
+                    }
                 });
             }
             if (released || _released.load(std::memory_order_acquire))
@@ -1066,7 +1369,18 @@ namespace rpe
             {
                 emit propertyEdited(node->path(), node->liveValue());
                 emit localEditsChanged();
+                _scheduleCatchUp(node->path());
                 return true;
+            }
+            if (gone)
+            {
+                if (node->hasLocalEdit())
+                {
+                    node->setLocalEdit(false);
+                    emit localEditsChanged();
+                }
+                _scheduleCatchUp(node->path()); // the rows can follow the data now
+                return false;
             }
             // Write failed — fall through to a local draft so the edit is not lost.
         }
@@ -1157,10 +1471,54 @@ namespace rpe
             }
         }
 
+        // A named element's row (rpe/core/NamedElement.h): the name column shows the
+        // element's name; every value-side role is its value field's (the field the
+        // row edits) — path, value, editor hints, read-only, local edit, filtering.
+        if (node->rowLabel() || node->rowValue())
+        {
+            switch (role)
+            {
+            case Qt::DisplayRole:
+                if (index.column() == 0)
+                {
+                    return node->displayName();
+                }
+                if (!node->rowValue() && !node->isExpandable())
+                {
+                    return QString(); // a name with nothing else: no value to show
+                }
+                break;
+            case Qt::ToolTipRole:
+                if (index.column() == 0)
+                {
+                    return QStringLiteral("%1 \u2014 %2").arg(node->displayName(), node->name());
+                }
+                break;
+            case RowLabelPathRole:
+                return node->rowLabel() ? node->rowLabel()->path() : QString();
+            case StablePathRole:
+                return _stablePath(node->rowValue() ? node->rowValue() : node);
+            case IsLeafRole:
+                return node->isLeaf();
+            case IsArrayRole:
+                return false;
+            default:
+                break;
+            }
+            if (node->rowValue())
+            {
+                node = node->rowValue();
+            }
+        }
+
         switch (role)
         {
         case IsGroupRole:
             return false;
+        case StablePathRole:
+            return _stablePath(node);
+        case RowLabelPathRole:
+            return QString();
         case GroupKeyRole:
             if (const PropertyNode* g = _groupOf(node))
             {
@@ -1268,7 +1626,7 @@ namespace rpe
             {
                 return QBrush(QColor(0xE5, 0x9A, 0x2E)); // amber: local draft edit
             }
-            if (!_pinnedPaths.isEmpty() && _pinnedPaths.contains(node->path()))
+            if (!_pinnedPaths.isEmpty() && (_pinnedPaths.contains(node->path()) || _pinnedPaths.contains(_stablePath(node))))
             {
                 return QBrush(QColor(0x4D, 0xB6, 0xAC)); // teal: pinned to the watch list
             }
@@ -1350,6 +1708,10 @@ namespace rpe
         }
 
         auto* node = static_cast<PropertyNode*>(index.internalPointer());
+        if (node->rowValue())
+        {
+            node = node->rowValue(); // a named element's row edits its value field
+        }
         const rttr::variant newVal = value.value<rttr::variant>();
         if (!newVal.is_valid())
         {
@@ -1391,6 +1753,10 @@ namespace rpe
         if (_isGroupNode(node))
         {
             return f; // a header: never edited
+        }
+        if (node->rowValue())
+        {
+            node = node->rowValue(); // a named element's row edits its value field
         }
         // Read-only rows stay ENABLED (normal text, selectable, copyable) — they just
         // never get ItemIsEditable, so no editor opens. The reason is shown on hover.
@@ -1450,6 +1816,10 @@ namespace rpe
         if (!node || node == _root.get())
         {
             return {};
+        }
+        if (node->isRowField())
+        {
+            node = node->parent(); // shown on its element's row
         }
         return createIndex(node->row(), column, node);
     }

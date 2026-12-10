@@ -192,7 +192,8 @@ int main(int argc, char** argv)
     {
         const QModelIndex rangeSrcVal = findByPath(model, QStringLiteral("range")).siblingAtColumn(1);
         bool parentRepainted = false;
-        QObject::connect(model, &QAbstractItemModel::dataChanged, model,
+        QObject watchScope; // the lambda uses locals of this block: disconnect when it ends
+        QObject::connect(model, &QAbstractItemModel::dataChanged, &watchScope,
                          [&](const QModelIndex& tl, const QModelIndex& br, const QVector<int>&) {
                              if (tl == rangeSrcVal && br == rangeSrcVal)
                                  parentRepainted = true;

@@ -57,14 +57,59 @@ namespace rpe
                     return true;
                 }
                 const QModelIndex idx = sourceModel()->index(row, 0, parent);
-                if (idx.data(Qt::DisplayRole).toString().contains(_text, Qt::CaseInsensitive))
+                if (_matches(idx))
                 {
                     return true;
                 }
-                return idx.data(FilterValueRole).toString().contains(_text, Qt::CaseInsensitive);
+                // An ARRAY whose NAME matches shows its elements — all of them, named
+                // elements or plain values or structs: "inventory" lists what's in it.
+                // (By name only: a value match like "[3]" would open every 3-long one.)
+                for (QModelIndex a = idx.parent(); a.isValid(); a = a.parent())
+                {
+                    if (a.data(IsArrayRole).toBool()
+                        && a.siblingAtColumn(0).data(Qt::DisplayRole).toString().contains(_text, Qt::CaseInsensitive))
+                    {
+                        return true;
+                    }
+                }
+                // Inside an ARRAY ELEMENT, the element is one thing: when anything in
+                // it matches, all of it shows — "speed" finds [0] ▸ name and brings its
+                // value along, which is what gives the match its meaning. (Only the
+                // nearest element: its sibling elements stay filtered.)
+                for (QModelIndex e = idx; e.isValid(); e = e.parent())
+                {
+                    if (e.parent().isValid() && e.parent().data(IsArrayRole).toBool())
+                    {
+                        return _subtreeMatches(e);
+                    }
+                }
+                return false;
             }
 
         private:
+            bool _matches(const QModelIndex& idx) const
+            {
+                return idx.data(Qt::DisplayRole).toString().contains(_text, Qt::CaseInsensitive)
+                    || idx.data(FilterValueRole).toString().contains(_text, Qt::CaseInsensitive);
+            }
+
+            bool _subtreeMatches(const QModelIndex& idx) const
+            {
+                if (_matches(idx))
+                {
+                    return true;
+                }
+                const QAbstractItemModel* m = sourceModel();
+                for (int r = 0; r < m->rowCount(idx); ++r)
+                {
+                    if (_subtreeMatches(m->index(r, 0, idx)))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             QString _text;
         };
 
@@ -320,6 +365,40 @@ namespace rpe
         root->addWidget(_view, 1);
 
         connect(_filter, &QLineEdit::textChanged, this, &PropertyEditor::_onFilterChanged);
+        // While filtering, everything matching is shown open — but expandAll() ran
+        // when the text changed, before rows that come in LATER existed: an array's
+        // elements arriving from the mirror, a group whose first match just came in.
+        // Open those too (queued: the view handles the insert first).
+        connect(_proxy, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex& parent, int first, int last) {
+            if (_filter->text().trimmed().isEmpty())
+            {
+                return;
+            }
+            QList<QPersistentModelIndex> rows;
+            for (int r = first; r <= last; ++r)
+            {
+                rows << QPersistentModelIndex(_proxy->index(r, 0, parent));
+            }
+            const QPersistentModelIndex under(parent);
+            QMetaObject::invokeMethod(this, [this, rows, under] {
+                if (_filter->text().trimmed().isEmpty())
+                {
+                    return;
+                }
+                const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
+                for (QModelIndex p = under; p.isValid(); p = p.parent())
+                {
+                    _view->expand(p);
+                }
+                for (const QPersistentModelIndex& r : rows)
+                {
+                    if (r.isValid())
+                    {
+                        _view->expandRecursively(r);
+                    }
+                }
+            }, Qt::QueuedConnection);
+        });
         connect(_resetBtn, &QToolButton::clicked, this, &PropertyEditor::_onResetAll);
         connect(_view, &QTreeView::customContextMenuRequested, this, &PropertyEditor::_onContextMenu);
         connect(_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex& cur) {
@@ -519,6 +598,11 @@ namespace rpe
         _model->setPropertyValue(p, std::move(v));
     }
 
+    void PropertyEditor::setPropertyValue(const QString& p, rttr::variant v, const QHash<QString, QStringList>& names)
+    {
+        _model->setPropertyValue(p, std::move(v), names);
+    }
+
     // ── behaviour ─────────────────────────────────────────────────────────────────
 
     void PropertyEditor::setReadOnly(bool ro)
@@ -602,6 +686,11 @@ namespace rpe
                         if (!idx.data(IsArrayRole).toBool())
                             out.append(idx.data(PropertyPathRole).toString());
                     }
+                    // A named element's name too: a reorder changes it in place.
+                    if (const QString label = idx.data(RowLabelPathRole).toString(); !label.isEmpty())
+                    {
+                        out.append(label);
+                    }
                     else
                     {
                         stack.append(idx);
@@ -624,6 +713,10 @@ namespace rpe
         {
             const QModelIndex idx = stack.takeLast();
             const int rows = _proxy->rowCount(idx);
+            if (const QString label = idx.data(RowLabelPathRole).toString(); !label.isEmpty())
+            {
+                out.append(label); // a named element's name: a reorder changes it in place
+            }
             if (rows == 0)
             {
                 out.append(idx.data(PropertyPathRole).toString());
@@ -1003,15 +1096,33 @@ namespace rpe
             }
             menu.addSeparator();
         }
-        if (_pinningEnabled && srcIdx.data(IsLeafRole).toBool())
+        // Any row with a value of its own: a leaf, or a whole array / struct (watched
+        // as a summary).
+        if (_pinningEnabled && !srcIdx.data(IsGroupRole).toBool())
         {
-            if (!_model->isPinnedPath(path))
+            // A named element is pinned by its NAME, so the pin follows it when the
+            // array is reordered or resized (rpe/core/NamedElement.h).
+            const QString pinPath = srcIdx.data(StablePathRole).toString();
+            const QString autoPinned = _autoPinnedPaths.contains(pinPath) ? pinPath : (_autoPinnedPaths.contains(path) ? path : QString());
+            if (!autoPinned.isEmpty())
             {
-                connect(menu.addAction(tr("Pin to watch list")), &QAction::triggered, this, [this, path] { emit pinRequested(path); });
+                // Pinned by a rule (on every entity): removing it is removing the rule.
+                connect(menu.addAction(tr("Remove auto-pin (every entity)")), &QAction::triggered, this,
+                        [this, autoPinned] { emit autoUnpinRequested(autoPinned); });
+            }
+            else if (!_model->isPinnedPath(pinPath) && !_model->isPinnedPath(path))
+            {
+                connect(menu.addAction(tr("Pin to watch list")), &QAction::triggered, this, [this, pinPath] { emit pinRequested(pinPath); });
             }
             else
             {
-                connect(menu.addAction(tr("Unpin from watch list")), &QAction::triggered, this, [this, path] { emit unpinRequested(path); });
+                const QString pinned = _model->isPinnedPath(pinPath) ? pinPath : path;
+                connect(menu.addAction(tr("Unpin from watch list")), &QAction::triggered, this, [this, pinned] { emit unpinRequested(pinned); });
+            }
+            if (autoPinned.isEmpty() && _autoPinningEnabled)
+            {
+                connect(menu.addAction(tr("Pin on every entity (auto-pin)")), &QAction::triggered, this,
+                        [this, pinPath] { emit autoPinRequested(pinPath); });
             }
             menu.addSeparator();
         }

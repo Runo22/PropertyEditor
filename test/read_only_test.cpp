@@ -10,6 +10,7 @@
 //    normal text, no editor, the reason in the tooltip. The watch list and the
 //    mirror (sim thread) apply the same rule, so neither is a way around it.
 //  • registerType<T>() accepts MOVE-ONLY T: nothing in rpe copies a component.
+#include "pin_test_util.h"
 #include <rpe/core/EditorHints.h>
 #include <rpe/core/ReadOnly.h>
 #include <rpe/core/TypeBridge.h>
@@ -288,16 +289,11 @@ int main(int argc, char** argv)
         auto* tree = pins.findChild<QTreeWidget*>();
         QTreeWidgetItem* levelRow = nullptr;
         QTreeWidgetItem* gainRow = nullptr;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i)
-        {
-            if (tree->topLevelItem(i)->text(1).endsWith(QStringLiteral(".level")))
-                levelRow = tree->topLevelItem(i);
-            if (tree->topLevelItem(i)->text(1).endsWith(QStringLiteral(".gain")))
-                gainRow = tree->topLevelItem(i);
-        }
+        levelRow = pintest::row(tree, QStringLiteral(".level"));
+        gainRow = pintest::row(tree, QStringLiteral(".gain"));
         check("a pinned read-only leaf is not editable", levelRow && !(levelRow->flags() & Qt::ItemIsEditable));
         check("...its value tooltip gives the reason",
-              levelRow && levelRow->toolTip(2).contains(QStringLiteral("no setter")));
+              levelRow && levelRow->toolTip(1).contains(QStringLiteral("no setter")));
         check("a pinned writable leaf stays editable", gainRow && (gainRow->flags() & Qt::ItemIsEditable));
     }
 
