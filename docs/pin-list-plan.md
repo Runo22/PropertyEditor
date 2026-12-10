@@ -1,6 +1,7 @@
 # Pin list redesign — agreed plan (not implemented yet)
 
-Status: **design agreed with the user on 2026-12-10, implementation not started.**
+Status: **design agreed with the user on 2026-12-10. Step 1 done and tested on
+Windows; steps 2–7 not started.**
 Work on it on the user's Windows machine (real app, MSVC, real plugin swap); see
 "Windows notes" at the end.
 
@@ -170,7 +171,9 @@ Unfreeze all              (was "Reset All"; also the toolbar's "Reset" button)
 ## Suggested steps (confirm each with the user, show screenshots)
 
 1. File format and parser, `setPinListFile`, live reload, not-found footer.
-   Remove the dialog and JSON.
+   Remove the dialog and JSON. **Done.**
+   The grid's "Pin on every entity" / "Remove auto-pin" entries are switched
+   off by `EntityComponentBrowser`; a field the file shows offers no pin entry.
 2. Similar-name matching in `_resolveAutoPins`.
 3. Group headers and order in both views.
 4. Session pins with replacement-following.

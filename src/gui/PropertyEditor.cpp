@@ -1104,7 +1104,12 @@ namespace rpe
             // array is reordered or resized (rpe/core/NamedElement.h).
             const QString pinPath = srcIdx.data(StablePathRole).toString();
             const QString autoPinned = _autoPinnedPaths.contains(pinPath) ? pinPath : (_autoPinnedPaths.contains(path) ? path : QString());
-            if (!autoPinned.isEmpty())
+            if (!autoPinned.isEmpty() && !_autoPinningEnabled)
+            {
+                // Pinned by a list kept elsewhere (the host's pin list file): nothing
+                // to pin or unpin here.
+            }
+            else if (!autoPinned.isEmpty())
             {
                 // Pinned by a rule (on every entity): removing it is removing the rule.
                 connect(menu.addAction(tr("Remove auto-pin (every entity)")), &QAction::triggered, this,

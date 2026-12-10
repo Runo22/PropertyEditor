@@ -93,7 +93,9 @@ namespace rpe
         void setPinnedPaths(const QSet<QString>& paths);
         // Of those, the ones an auto-pin rule pins (every entity): their menu offers
         // "Remove auto-pin" instead of "Unpin". With pinning enabled the menu also
-        // offers "Pin on every entity (auto-pin)" → autoPinRequested.
+        // offers "Pin on every entity (auto-pin)" → autoPinRequested. With auto-pinning
+        // disabled (EntityComponentBrowser: the rules come from the pin list file)
+        // these paths offer neither pin nor unpin.
         void setAutoPinnedPaths(const QSet<QString>& paths)
         {
             _autoPinnedPaths = paths;

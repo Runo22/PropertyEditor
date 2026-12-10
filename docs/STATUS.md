@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-10 (pin list plan added)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-10 (pin list step 1 written)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -50,7 +50,23 @@ session.
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
 
-## Next: pin list redesign (agreed, not started)
+## In progress: pin list redesign
+
+**Step 1 done** (the file, parser, live reload, "N lines not found" footer;
+the rule dialog, JSON and rule persistence removed). Built and tested on the
+Windows machine (MSVC 14.44, Qt 5.15.2 msvc2019_64): `rpe_auto_pin_test` passes
+106/106. Next: step 2 (similar-name matching), confirm with the user first.
+
+**Windows build caveats found on that machine** (not caused by the pin list work;
+unmodified `master` behaves the same):
+- RTTR 0.9.6 doesn't compile with this MSVC STL (`std::string` not declared in
+  `variant.h`). Worked around locally with
+  `-DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /GR /EHsc /FIstring"` and
+  `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4 refuses RTTR's old minimum).
+- With that Release build 40 of 80 tests fail, the same 40 on `master`, and the
+  watch list shows type names ("double") instead of values. Not investigated yet.
+- The offscreen platform needs `QT_QPA_FONTDIR=C:/Windows/Fonts` for text in
+  screenshots.
 
 Full plan and decisions: **[pin-list-plan.md](pin-list-plan.md)**. In short:
 - a plain-text, technician-editable pin list file whose order is the display

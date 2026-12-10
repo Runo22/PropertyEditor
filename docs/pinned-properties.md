@@ -7,32 +7,33 @@ editable in place.
 
 Two kinds of pin:
 
+- **The pin list file** — a plain text file, one `Component.field` per line,
+  that a technician edits in Notepad. Each line shows the field on **every
+  entity that has it**, so it follows entities that are added later or removed
+  and added again. The file reloads by itself when it is saved; the app never
+  writes it (see [The pin list file](#the-pin-list-file)).
 - **Hand-made pins** — one field of one entity, made from the property grid.
   They last for the session (entity ids aren't stable across runs).
-- **Auto-pins** — rules like *"`FlightData.altitude` on every entity that has
-  it"*. They don't name an entity, so they follow entities that are added later
-  or removed and added again, and they are **kept across runs** automatically
-  (see [Persistence](#persistence)).
 
 Requires **mirror mode** — pinned values flow through the `EcsMirror` channel
 (there is no producer to feed them in direct mode).
 
-## Wiring (one call)
+## Wiring
 
 ```cpp
 rpe::PinnedPropertiesWidget pinWidget;        // standalone QWidget — host-owned
 browser.setPinnedPropertiesWidget(&pinWidget);
+pinWidget.setPinListFile(mySettings.pinListFile); // e.g. "C:/MyApp/pins.txt"
 myDock->addPage(&pinWidget);                  // put it anywhere (own dock page…)
 pinWidget.setTitleVisible(false);             // the dock tab already titles it
 ```
 
-That single call wires everything:
+`setPinnedPropertiesWidget` wires the rest:
 
 - the property tree's context menu gains **"Pin to watch list"** /
   **"Unpin from watch list"** — on values, and on whole arrays, structs and
-  array elements too (see below) — and **"Pin on every entity (auto-pin)"** /
-  **"Remove auto-pin (every entity)"** (on a pair component the auto-pin entry
-  falls back to a hand-made pin),
+  array elements too (see below). A field that the pin list file already shows
+  offers neither: it goes away by deleting its line in the file,
 - pinned rows of the current entity+component are tinted **teal** in the main
   tree (a local-edit draft's amber wins if both apply),
 - the widget receives the mirror channel: values flow at ~30 Hz, edits go back
@@ -41,8 +42,7 @@ That single call wires everything:
 ## Layout
 
 A toolbar on top: a **filter** box (matches entity, component and field names;
-a match on a group shows the whole group), the **view** selector and the
-**Auto-pins…** button (the rule editor).
+a match on a group shows the whole group) and the **view** selector.
 
 - **By entity** (default): entity header (`label` with its `#id` on the right)
   → component header → field rows with the value right next to the name. With
@@ -51,60 +51,70 @@ a match on a group shows the whole group), the **view** selector and the
   Handy to compare two aircraft; entities without the field show nothing in
   that cell.
 
-Order is stable: auto-pin rows follow the **rule order** (reorder in the rule
-editor), hand-made pins come after them in the order they were made, entities
-are sorted by name then id. Collapsed groups stay collapsed across updates.
+Order is stable: rows from the file follow the **file order**, hand-made pins
+come after them in the order they were made, entities are sorted by name then
+id. Collapsed groups stay collapsed across updates.
 
 Long names are shortened **from the left** (`…_1_12_FCS_16_1_T`) so the
 distinguishing tail stays visible; the full name is in the tooltip. The
 property column is resizable by dragging the header; its share of the width is
-remembered (per view) and kept when the dock is resized. Rows from auto-pins
-carry a small teal diamond.
+remembered (per view) and kept when the dock is resized. Rows from the file
+carry a small teal diamond, and their tooltip names the file line.
 
-## Auto-pins
+A footer under the list reads **"N lines not found"** when lines match nothing
+(a typo, a component no entity has, a field the component doesn't have, or a
+line that isn't `Component.field`); its tooltip lists the line numbers and
+text. It reads **"Pin list file not found"** when the file can't be read.
 
-A rule is `{component, field, entities}`:
+## The pin list file
 
-| | matches | example |
-|---|---|---|
-| component | the component's name — scoped (`sim.FlightData`), C++ (`sim::FlightData`) or just the leaf (`FlightData`) | `ExtU_HURJET_*_T` |
-| field | a field path as in the property grid | `altitude`, `gear.[0].load` |
-| entities | the entity's label; empty = every entity | `Hurjet*` |
+```
+# Pinned properties: one per line, shown in this order.
+# Lines starting with # are comments. [Title] starts a group.
 
-`*` and `?` wildcards, case-insensitive. A rule pins the field on **every**
-entity that has a matching component whose type has that field (prefabs are
-skipped). Rules are re-checked on the simulation side four times a second, so
-new entities show up within ~250 ms; a removed entity's rows simply go away
-(and come back when it does). At most 2000 rows are produced.
+[Flight]
+FlightData.altitude
+FlightData.mach
+FlightData.calibrated_airspeed
 
-Make them from the property grid (*Pin on every entity (auto-pin)*), from a
-pinned row's context menu, or in the **Auto-pins…** dialog (add / remove /
-reorder, *Export…* / *Import…* to a JSON file to share a set). A field pinned
-both by hand and by a rule shows once.
-
-```cpp
-pinWidget.setAutoPins({{"FlightData", "altitude", ""},
-                       {"ExtU_HURJET_*_T", "dFlaperonR_deg", ""}});
-pinWidget.addAutoPin({"Engine", "rpm", "Hurjet*"});
-pinWidget.autoPins();                       // QVector<AutoPinRule>
-pinWidget.removeAutoPin(0);
-connect(&pinWidget, &rpe::PinnedPropertiesWidget::autoPinsChanged, …);
+[Controls]
+ControlOutputs_V1_12.aileron_left_deg
+ExtU_ModelA_*_T.flap_deg
 ```
 
-### Defaults from the application
+| | |
+|---|---|
+| `Component.field` | the component is the text before the first `.`; the field is the rest, in property-grid path syntax (`gear.[0].load`) |
+| component name | the leaf (`FlightData`) is normally enough; a scoped name uses `::` (`sim::FlightData.altitude`); `*` and `?` wildcards, case-insensitive |
+| `[Title]` | starts a group (shown as group headers in a later version) |
+| `#` | a comment, also after an entry |
+| blank lines | ignored |
 
-`setDefaultAutoPins(rules)` gives the rules used **until the user changes
-them** (e.g. fill it from your own settings struct at startup). Defaults are
-never written to the settings, so updating them in a new build reaches users
-who haven't touched their list; the dialog offers *Restore defaults*.
+A line shows the field on **every** entity that has a matching component whose
+type has that field (prefabs are skipped). Lines are re-checked on the
+simulation side four times a second, so new entities show up within ~250 ms; a
+removed entity's rows simply go away (and come back when it does). At most 2000
+rows are produced. The same field written twice shows once.
+
+The file is read when `setPinListFile(path)` is called and again whenever it
+changes on disk — also when an editor saves by writing a new file and renaming
+it over the old one, and when the file is created after the call. Deleting the
+file removes its rows. `reloadPinList()` forces a read.
+
+```cpp
+pinWidget.setPinListFile("C:/MyApp/pins.txt");
+pinWidget.pinListFile();
+pinWidget.pinListEntries();          // QVector<PinListEntry>: line, text, group, component, field
+pinWidget.unmatchedPinListLines();   // the lines the footer reports
+rpe::PinnedPropertiesWidget::parsePinList(text);  // the parser on its own
+connect(&pinWidget, &rpe::PinnedPropertiesWidget::pinListChanged, …);
+```
 
 ## Persistence
 
-The widget saves itself — no wiring. Kept under the group
-**`rpe/PinnedProperties`**:
-
-- the auto-pin rules (written as soon as they change),
-- the view mode and the property-column share.
+The widget saves its view itself — no wiring. Kept under the group
+**`rpe/PinnedProperties`**: the view mode and the property-column share. The
+pinned fields are not kept here: the pin list file is the list.
 
 Where it goes:
 
@@ -119,13 +129,6 @@ without an organization name — on Windows nothing is written at all, silently.
 `settingsLocation()` returns the path actually used; a failed save logs one
 `qWarning`. The store is chosen when the state is loaded (at construction, or
 by `setSettingsGroup` / `setSettingsFile`), and saves go to the same place.
-
-If the host keeps its state in its own INI, one line puts the watch list in the
-same file:
-
-```cpp
-pinWidget.setSettingsFile(QCoreApplication::applicationDirPath() + "/MyApp.ini");
-```
 
 `setSettingsGroup("other/group")` moves the group (e.g. two widgets),
 `setSettingsGroup("")` turns it off. `saveState()` / `restoreState()` also give
@@ -152,8 +155,9 @@ Hand-made pins are not saved.
   value, and the value comes back when the index / key does. The row is only
   removed when the component or the entity goes. An index pin follows the
   **slot**: after a reorder it shows whatever element is at that index now.
-- **Unpin**: right-click → *Unpin*, *Remove auto-pin (every entity)*, or
-  *Unpin all* (removes hand-made pins; auto-pins stay).
+- **Unpin**: right-click → *Unpin*, or *Unpin all* (removes hand-made pins;
+  the pin list file's rows stay). A row from the file has no *Unpin*: delete
+  its line in the file.
 - While you are editing a cell, the live echo won't overwrite your typing.
 
 ## Host API
@@ -164,7 +168,7 @@ pinWidget.unpin(entityId, "game.Transform", "position.x");
 pinWidget.clearPins();
 pinWidget.pins();                              // hand-made: QVector<MirrorChannel::PinKey>
 pinWidget.pinnedPaths(entityId, component);    // QSet<QString>, both kinds — for tinting
-pinWidget.autoPinnedPaths(entityId, component);
+pinWidget.pinListPaths(entityId, component);   // only the file's
 pinWidget.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
 pinWidget.setToolbarVisible(false);
 connect(&pinWidget, &rpe::PinnedPropertiesWidget::pinsChanged, …);
@@ -180,8 +184,9 @@ pin (unchanged values publish nothing), and their component resolution is
 cached — a handful of pins adds no measurable per-frame cost. A whole-array pin
 reads (copies) its array every pump, like any read of it; it's compared by its
 summary, so only changes among the elements it shows are published. A missing
-path is published once (`PinValue::missing`), not every pump. Auto-pin rules
-are resolved to concrete pins producer-side (on a rule change, a resync and
+path is published once (`PinValue::missing`), not every pump. The pin list
+file's lines are sent to the producer as rules (`MirrorChannel::AutoPinRule`)
+and resolved to concrete pins producer-side (on a rule change, a resync and
 every 250 ms; the component list is cached), then mirrored like hand-made pins.
 Pin edits are
 addressed explicitly (entity + component + path), so they work for entities

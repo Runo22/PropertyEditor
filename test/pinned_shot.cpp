@@ -1,10 +1,9 @@
 // Renders the watch list (PinnedPropertiesWidget) under rpe::darkStyleSheet() to
 // PNGs for review, fed live through the mirror:
-//   <prefix>_by_entity.png        — By entity, two entities, auto-pins + a pin
+//   <prefix>_by_entity.png        — By entity, two entities, pin list file + a pin
 //   <prefix>_by_entity_narrow.png — the same in a narrow dock
 //   <prefix>_one_entity.png       — the usual case: one entity
 //   <prefix>_side_by_side.png     — Side by side (a value column per entity)
-//   <prefix>_rules.png            — the Auto-pins… dialog
 //   <prefix>_grid_menu.png        — the property grid's menu on a value
 #include <rpe/core/TypeBridge.h>
 #include <rpe/ecs/EcsMirror.h>
@@ -17,7 +16,7 @@
 #include <rttr/registration.h>
 
 #include <QApplication>
-#include <QDialog>
+#include <QFile>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -36,12 +35,12 @@ struct FlightData
     double altitude = 0.0;
     double mach = 0.0;
 };
-struct ExtU_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T
+struct ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
 {
     double dFlaperonR_deg = 0.0;
     double dFlaperonL_deg = 0.0;
 };
-struct ExtY_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T
+struct ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
 {
     double nz_g = 1.0;
 };
@@ -52,12 +51,12 @@ RTTR_REGISTRATION
         .property("calibrated_airspeed", &FlightData::calibrated_airspeed)
         .property("altitude", &FlightData::altitude)
         .property("mach", &FlightData::mach);
-    using U = ExtU_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T;
-    rttr::registration::class_<U>("ExtU_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T")
+    using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
+    rttr::registration::class_<U>("ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T")
         .property("dFlaperonR_deg", &U::dFlaperonR_deg)
         .property("dFlaperonL_deg", &U::dFlaperonL_deg);
-    using Y = ExtY_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T;
-    rttr::registration::class_<Y>("ExtY_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T").property("nz_g", &Y::nz_g);
+    using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
+    rttr::registration::class_<Y>("ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T").property("nz_g", &Y::nz_g);
 }
 
 int main(int argc, char** argv)
@@ -68,12 +67,12 @@ int main(int argc, char** argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
 
-    using U = ExtU_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T;
-    using Y = ExtY_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T;
+    using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
+    using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
     rpe::TypeBridge::registerTypes<FlightData, U, Y>();
     flecs::world world;
-    auto jet1 = world.entity("Hurjet B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
-    auto jet2 = world.entity("Hurjet B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498 }).set<U>({ -1.95, -1.97 }).set<Y>({ 0.98 });
+    auto jet1 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
+    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498 }).set<U>({ -1.95, -1.97 }).set<Y>({ 0.98 });
 
     rpe::EcsMirror mirror;
     mirror.attach(&world);
@@ -84,12 +83,19 @@ int main(int argc, char** argv)
     w.setAttribute(Qt::WA_StyledBackground);
     w.setTitleVisible(false);
     w.setMirror(&mirror);
-    w.setAutoPins({ { "FlightData", "calibrated_airspeed", "" },
-                    { "FlightData", "altitude", "" },
-                    { "FlightData", "mach", "" },
-                    { "ExtU_HURJET_*_T", "dFlaperonR_deg", "" },
-                    { "ExtU_HURJET_*_T", "dFlaperonL_deg", "" } });
-    w.pin(jet1.id(), "Hurjet B0_R_11_3_V_1_12_FCS_16_1", "ExtY_HURJET_B0_R_11_3_V_1_12_FCS_16_1_T", "nz_g");
+    {
+        QFile list(dir.path() + QStringLiteral("/pins.txt"));
+        list.open(QIODevice::WriteOnly);
+        list.write("# Pinned properties: one per line, shown in this order.\n"
+                   "FlightData.calibrated_airspeed\n"
+                   "FlightData.altitude\n"
+                   "FlightData.mach\n"
+                   "ExtU_ModelA_*_T.dFlaperonR_deg\n"
+                   "ExtU_ModelA_*_T.dFlaperonL_deg\n"
+                   "FlightData.no_such_field\n");
+    }
+    w.setPinListFile(dir.path() + QStringLiteral("/pins.txt"));
+    w.pin(jet1.id(), "Aircraft B0_R_11_3_V_1_12_FCS_16_1", "ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T", "nz_g");
     const auto settle = [&] {
         for (int i = 0; i < 30; ++i)
         {
@@ -113,16 +119,6 @@ int main(int argc, char** argv)
     w.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::ByEntity);
     jet2.destruct();
     shot(&w, 560, 330, "one_entity");
-
-    // The rules dialog (modal: grab it from inside its event loop).
-    QTimer::singleShot(300, [&] {
-        if (auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
-        {
-            d->grab().save(prefix + QStringLiteral("_rules.png"));
-            d->reject();
-        }
-    });
-    w.editAutoPins();
 
     // The property grid's menu on a value row.
     rpe::EntityComponentBrowser browser;

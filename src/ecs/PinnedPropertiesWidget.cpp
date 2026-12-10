@@ -17,29 +17,24 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
-#include <QFileDialog>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPainter>
-#include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
-#include <QTableWidget>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -371,172 +366,6 @@ namespace rpe
             Arm _arm;
         };
 
-        // ── Auto-pin rules dialog ────────────────────────────────────────────────
-        class AutoPinDialog : public QDialog
-        {
-        public:
-            AutoPinDialog(const QVector<AutoPinRule>& rules, const QVector<AutoPinRule>& defaults, QWidget* parent)
-                : QDialog(parent)
-                , _defaults(defaults)
-            {
-                setWindowTitle(tr("Auto-pins"));
-                auto* l = new QVBoxLayout(this);
-                auto* intro = new QLabel(tr("Each rule pins a field on <b>every entity</b> that has it \u2014 also entities "
-                                            "added later, or removed and added again. Kept across runs.<br>"
-                                            "<b>*</b> matches any text in a component or entity name (e.g. "
-                                            "<i>ExtU_HURJET_*_T</i> survives a model version change)."),
-                                         this);
-                intro->setWordWrap(true);
-                l->addWidget(intro);
-
-                _table = new QTableWidget(0, 3, this);
-                _table->setObjectName(QStringLiteral("autoPinTable"));
-                _table->setHorizontalHeaderLabels({ tr("Component"), tr("Field"), tr("Entities (empty = all)") });
-                _table->verticalHeader()->setVisible(false);
-                _table->horizontalHeader()->setStretchLastSection(true);
-                _table->setSelectionBehavior(QAbstractItemView::SelectRows);
-                _table->setColumnWidth(0, 220);
-                _table->setColumnWidth(1, 190);
-                l->addWidget(_table, 1);
-                setRules(rules);
-
-                auto* buttons = new QHBoxLayout;
-                auto* add = new QPushButton(tr("Add"), this);
-                auto* remove = new QPushButton(tr("Remove"), this);
-                auto* up = new QPushButton(QStringLiteral("\u25b2"), this);
-                auto* down = new QPushButton(QStringLiteral("\u25bc"), this);
-                up->setToolTip(tr("Move up (the list shows rules in this order)"));
-                down->setToolTip(tr("Move down"));
-                buttons->addWidget(add);
-                buttons->addWidget(remove);
-                buttons->addWidget(up);
-                buttons->addWidget(down);
-                buttons->addStretch();
-                auto* defaultsButton = new QPushButton(tr("Restore defaults"), this);
-                defaultsButton->setVisible(!_defaults.isEmpty());
-                auto* exportButton = new QPushButton(tr("Export\u2026"), this);
-                auto* importButton = new QPushButton(tr("Import\u2026"), this);
-                buttons->addWidget(defaultsButton);
-                buttons->addWidget(exportButton);
-                buttons->addWidget(importButton);
-                l->addLayout(buttons);
-
-                auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-                l->addWidget(box);
-                connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
-                connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
-                connect(add, &QPushButton::clicked, this, [this] {
-                    const int r = _table->rowCount();
-                    _addRow({});
-                    _table->setCurrentCell(r, 0);
-                    _table->editItem(_table->item(r, 0));
-                });
-                connect(remove, &QPushButton::clicked, this, [this] {
-                    const int r = _table->currentRow();
-                    if (r >= 0)
-                    {
-                        _table->removeRow(r);
-                    }
-                });
-                connect(up, &QPushButton::clicked, this, [this] { _move(-1); });
-                connect(down, &QPushButton::clicked, this, [this] { _move(+1); });
-                connect(defaultsButton, &QPushButton::clicked, this, [this] { setRules(_defaults); });
-                connect(exportButton, &QPushButton::clicked, this, [this] {
-                    const QString f = QFileDialog::getSaveFileName(this, tr("Export auto-pins"), QString(), tr("JSON (*.json)"));
-                    if (f.isEmpty())
-                    {
-                        return;
-                    }
-                    QFile file(f);
-                    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-                        || file.write(PinnedPropertiesWidget::autoPinsToJson(this->rules())) < 0)
-                    {
-                        QMessageBox::warning(this, tr("Export auto-pins"), tr("Could not write %1.").arg(f));
-                    }
-                });
-                connect(importButton, &QPushButton::clicked, this, [this] {
-                    const QString f = QFileDialog::getOpenFileName(this, tr("Import auto-pins"), QString(), tr("JSON (*.json)"));
-                    if (f.isEmpty())
-                    {
-                        return;
-                    }
-                    QFile file(f);
-                    bool ok = false;
-                    QVector<AutoPinRule> r;
-                    if (file.open(QIODevice::ReadOnly))
-                    {
-                        r = PinnedPropertiesWidget::autoPinsFromJson(file.readAll(), &ok);
-                    }
-                    if (!ok)
-                    {
-                        QMessageBox::warning(this, tr("Import auto-pins"), tr("%1 is not an auto-pin list.").arg(f));
-                        return;
-                    }
-                    setRules(r);
-                });
-                resize(720, 360);
-            }
-
-            void setRules(const QVector<AutoPinRule>& rules)
-            {
-                _table->setRowCount(0);
-                for (const AutoPinRule& r : rules)
-                {
-                    _addRow(r);
-                }
-            }
-
-            QVector<AutoPinRule> rules() const
-            {
-                QVector<AutoPinRule> out;
-                for (int r = 0; r < _table->rowCount(); ++r)
-                {
-                    const auto cell = [&](int c) {
-                        const QTableWidgetItem* it = _table->item(r, c);
-                        return it ? it->text().trimmed() : QString();
-                    };
-                    AutoPinRule rule { cell(0), cell(1), cell(2) };
-                    if (!rule.component.isEmpty() && !rule.field.isEmpty() && !out.contains(rule))
-                    {
-                        out.append(rule);
-                    }
-                }
-                return out;
-            }
-
-        private:
-            void _addRow(const AutoPinRule& r)
-            {
-                const int row = _table->rowCount();
-                _table->insertRow(row);
-                _table->setItem(row, 0, new QTableWidgetItem(r.component));
-                _table->setItem(row, 1, new QTableWidgetItem(r.field));
-                _table->setItem(row, 2, new QTableWidgetItem(r.entity));
-            }
-
-            void _move(int delta)
-            {
-                const int r = _table->currentRow();
-                const int to = r + delta;
-                if (r < 0 || to < 0 || to >= _table->rowCount())
-                {
-                    return;
-                }
-                for (int c = 0; c < 3; ++c)
-                {
-                    QTableWidgetItem* a = _table->takeItem(r, c);
-                    QTableWidgetItem* b = _table->takeItem(to, c);
-                    _table->setItem(r, c, b);
-                    _table->setItem(to, c, a);
-                }
-                _table->setCurrentCell(to, _table->currentColumn());
-            }
-
-            QTableWidget* _table = nullptr;
-            QVector<AutoPinRule> _defaults;
-        };
-
         QString viewModeName(PinnedPropertiesWidget::ViewMode m)
         {
             return m == PinnedPropertiesWidget::ViewMode::SideBySide ? QStringLiteral("sideBySide") : QStringLiteral("byEntity");
@@ -570,7 +399,17 @@ namespace rpe
         _saveTimer->setSingleShot(true);
         _saveTimer->setInterval(400);
         connect(_saveTimer, &QTimer::timeout, this, [this] { _saveSettings(); });
-        // Load what was saved last run (auto-pins, view, column split).
+        // The pin list file: read again shortly after it changes — editors save in
+        // steps (truncate + write, or write a temp file and rename it over).
+        _watcher = new QFileSystemWatcher(this);
+        _reloadTimer = new QTimer(this);
+        _reloadTimer->setSingleShot(true);
+        _reloadTimer->setInterval(150);
+        connect(_reloadTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::reloadPinList);
+        connect(_watcher, &QFileSystemWatcher::fileChanged, this, [this] { _reloadTimer->start(); });
+        // The folder too: the file being created, or replaced by a rename.
+        connect(_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { _reloadTimer->start(); });
+        // Load what was saved last run (view, column split).
         setSettingsGroup(kDefaultGroup);
     }
 
@@ -611,9 +450,6 @@ namespace rpe
         _viewCombo->addItem(tr("Side by side"));
         _viewCombo->setToolTip(tr("By entity: each entity with its components.\nSide by side: one value column per entity."));
         tl->addWidget(_viewCombo);
-        _rulesButton = new QPushButton(tr("Auto-pins\u2026"), _toolbar);
-        _rulesButton->setToolTip(tr("Fields pinned on every entity that has them, kept across runs"));
-        tl->addWidget(_rulesButton);
         layout->addWidget(_toolbar);
 
         auto* tree = new PinTree(this);
@@ -654,6 +490,14 @@ namespace rpe
         });
         layout->addWidget(_tree, 1);
 
+        // "N lines not found" under the list, with the lines in the tooltip.
+        _footer = new QLabel(this);
+        _footer->setObjectName(QStringLiteral("pinListFooter"));
+        _footer->setStyleSheet(QStringLiteral("padding: 1px 4px;"));
+        _footer->setTextInteractionFlags(Qt::NoTextInteraction);
+        _footer->hide();
+        layout->addWidget(_footer);
+
         connect(_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
             // Only value cells are editable. The delegate decides whether a usable
             // editor can be built and, if so, arms the live-refresh pause — so a leaf
@@ -692,7 +536,6 @@ namespace rpe
         connect(_viewCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int i) {
             setViewMode(i == 1 ? ViewMode::SideBySide : ViewMode::ByEntity);
         });
-        connect(_rulesButton, &QPushButton::clicked, this, &PinnedPropertiesWidget::editAutoPins);
     }
 
     bool PinnedPropertiesWidget::eventFilter(QObject* watched, QEvent* event)
@@ -726,8 +569,9 @@ namespace rpe
         _autoTargets.clear();
         _orphanValues.clear();
         _pushPins();
-        _pushAutoPins();
+        _pushRules();
         _syncRows();
+        _updateFooter();
         if (_channel)
         {
             _timer->start();
@@ -827,86 +671,239 @@ namespace rpe
         }
     }
 
-    // ── Auto-pins ────────────────────────────────────────────────────────────────
+    // ── Pin list file ────────────────────────────────────────────────────────────
 
-    QVector<AutoPinRule> PinnedPropertiesWidget::autoPins() const
+    PinnedPropertiesWidget::PinList PinnedPropertiesWidget::parsePinList(const QString& text)
     {
-        return _rules;
+        PinList out;
+        QString group;
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            QString line = lines[i];
+            if (i == 0 && line.startsWith(QChar(0xFEFF)))
+            {
+                line.remove(0, 1); // a byte order mark (Notepad may write one)
+            }
+            const int hash = line.indexOf(QLatin1Char('#'));
+            if (hash >= 0)
+            {
+                line.truncate(hash);
+            }
+            line = line.trimmed(); // also the '\r' of a CRLF file
+            if (line.isEmpty())
+            {
+                continue;
+            }
+            if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']')))
+            {
+                group = line.mid(1, line.size() - 2).trimmed();
+                if (!group.isEmpty() && !out.groups.contains(group))
+                {
+                    out.groups.append(group);
+                }
+                continue;
+            }
+            PinListEntry e;
+            e.line = i + 1;
+            e.text = line;
+            e.group = group;
+            const int dot = line.indexOf(QLatin1Char('.'));
+            if (dot > 0)
+            {
+                e.component = line.left(dot).trimmed();
+                e.field = line.mid(dot + 1).trimmed();
+            }
+            e.valid = !e.component.isEmpty() && !e.field.isEmpty();
+            out.entries.append(e);
+        }
+        return out;
     }
 
-    void PinnedPropertiesWidget::_pushAutoPins()
+    void PinnedPropertiesWidget::setPinListFile(const QString& path)
+    {
+        const QString clean = path.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(path));
+        if (clean == _pinListPath)
+        {
+            return;
+        }
+        _pinListPath = clean;
+        if (!_watcher->files().isEmpty())
+        {
+            _watcher->removePaths(_watcher->files());
+        }
+        if (!_watcher->directories().isEmpty())
+        {
+            _watcher->removePaths(_watcher->directories());
+        }
+        reloadPinList();
+    }
+
+    void PinnedPropertiesWidget::_watchPinListFile()
+    {
+        if (_pinListPath.isEmpty())
+        {
+            return;
+        }
+        // A file saved by replacing it (write a temp file, rename it over) drops
+        // out of the watcher: add it again each time. The folder tells when the
+        // file appears.
+        const QFileInfo info(_pinListPath);
+        if (info.exists() && !_watcher->files().contains(_pinListPath))
+        {
+            _watcher->addPath(_pinListPath);
+        }
+        const QString dir = info.absolutePath();
+        if (QFileInfo(dir).isDir() && !_watcher->directories().contains(dir))
+        {
+            _watcher->addPath(dir);
+        }
+    }
+
+    void PinnedPropertiesWidget::reloadPinList()
+    {
+        _reloadTimer->stop();
+        _watchPinListFile();
+        if (_pinListPath.isEmpty())
+        {
+            _setPinList({}, true);
+            return;
+        }
+        QFile file(_pinListPath);
+        if (!file.open(QIODevice::ReadOnly))
+        {
+            // Gone, or not there yet (or held by the editor mid-save): no rows from
+            // it. The folder watch brings it back when it appears.
+            _setPinList({}, false);
+            return;
+        }
+        _setPinList(parsePinList(QString::fromUtf8(file.readAll())), true);
+    }
+
+    void PinnedPropertiesWidget::_setPinList(const PinList& list, bool fileOk)
+    {
+        const bool okChanged = fileOk != _pinListFileOk;
+        _pinListFileOk = fileOk;
+        if (list.entries == _pinList.entries && list.groups == _pinList.groups)
+        {
+            if (okChanged)
+            {
+                _updateFooter();
+            }
+            return; // saved without a change (or a folder event about another file)
+        }
+        _pinList = list;
+        // One rule per distinct Component.field, in the order of its first line.
+        const QVector<MirrorChannel::AutoPinRule> old = _rules;
+        _rules.clear();
+        _entryRule.clear();
+        for (const PinListEntry& e : _pinList.entries)
+        {
+            int rule = -1;
+            if (e.valid)
+            {
+                const MirrorChannel::AutoPinRule r { e.component, e.field, QString() };
+                rule = _rules.indexOf(r);
+                if (rule < 0)
+                {
+                    rule = _rules.size();
+                    _rules.append(r);
+                }
+            }
+            _entryRule.append(rule);
+        }
+        if (_rules != old)
+        {
+            // Show the change at once — the producer confirms it a pump later:
+            // targets of a removed line go, the rest follow their line to its place.
+            QVector<MirrorChannel::AutoPinTarget> kept;
+            for (MirrorChannel::AutoPinTarget t : _autoTargets)
+            {
+                const int now = (t.rule >= 0 && t.rule < old.size()) ? _rules.indexOf(old[t.rule]) : -1;
+                if (now >= 0)
+                {
+                    t.rule = now;
+                    kept.append(t);
+                }
+            }
+            _autoTargets = kept;
+            _pushRules();
+            _syncRows();
+        }
+        _updateFooter();
+        emit pinListChanged();
+    }
+
+    void PinnedPropertiesWidget::_pushRules()
     {
         if (_channel)
         {
             _channel->setAutoPins(_rules);
+            _targetsPending = true; // the "not found" lines wait for its answer
         }
     }
 
-    void PinnedPropertiesWidget::setAutoPins(const QVector<AutoPinRule>& rules)
+    QVector<PinnedPropertiesWidget::PinListEntry> PinnedPropertiesWidget::unmatchedPinListLines() const
     {
-        QVector<AutoPinRule> clean;
-        for (AutoPinRule r : rules)
+        QVector<PinListEntry> out;
+        QVector<bool> found(_rules.size(), false);
+        for (const MirrorChannel::AutoPinTarget& t : _autoTargets)
         {
-            r.component = r.component.trimmed();
-            r.field = r.field.trimmed();
-            r.entity = r.entity.trimmed();
-            if (!r.component.isEmpty() && !r.field.isEmpty() && !clean.contains(r))
+            if (t.rule >= 0 && t.rule < found.size())
             {
-                clean.append(r);
+                found[t.rule] = true;
             }
         }
-        if (clean == _rules && _rulesSaved)
+        const bool resolved = _channel && !_targetsPending;
+        for (int i = 0; i < _pinList.entries.size(); ++i)
         {
+            const int rule = _entryRule.value(i, -1);
+            if (rule < 0 || (resolved && !found[rule]))
+            {
+                out.append(_pinList.entries[i]);
+            }
+        }
+        return out;
+    }
+
+    void PinnedPropertiesWidget::_updateFooter()
+    {
+        if (_pinListPath.isEmpty())
+        {
+            _footer->hide();
             return;
         }
-        const QVector<AutoPinRule> old = _rules;
-        _rules = clean;
-        _rulesSaved = true; // the user's (or host's) own list from now on
-        _rulesChanged(old, true);
-    }
-
-    bool PinnedPropertiesWidget::addAutoPin(const AutoPinRule& rule)
-    {
-        AutoPinRule r { rule.component.trimmed(), rule.field.trimmed(), rule.entity.trimmed() };
-        if (r.component.isEmpty() || r.field.isEmpty() || _rules.contains(r))
+        if (!_pinListFileOk)
         {
-            return false;
-        }
-        QVector<AutoPinRule> next = _rules;
-        next.append(r);
-        setAutoPins(next);
-        return true;
-    }
-
-    void PinnedPropertiesWidget::removeAutoPin(int index)
-    {
-        if (index < 0 || index >= _rules.size())
-        {
+            _footer->setText(tr("Pin list file not found"));
+            _footer->setToolTip(QDir::toNativeSeparators(_pinListPath));
+            _footer->show();
             return;
         }
-        QVector<AutoPinRule> next = _rules;
-        next.removeAt(index);
-        setAutoPins(next);
-    }
-
-    bool PinnedPropertiesWidget::removeAutoPinFor(qulonglong entity, const QString& component, const QString& path)
-    {
-        const auto it = _rows.constFind(_key({ entity, component, path, 0 }));
-        if (it == _rows.constEnd() || it->rule < 0)
+        const QVector<PinListEntry> missing = unmatchedPinListLines();
+        if (missing.isEmpty())
         {
-            return false;
+            _footer->hide();
+            return;
         }
-        removeAutoPin(it->rule);
-        return true;
+        _footer->setText(missing.size() == 1 ? tr("1 line not found") : tr("%1 lines not found").arg(missing.size()));
+        QStringList tip { QDir::toNativeSeparators(_pinListPath) };
+        for (const PinListEntry& e : missing)
+        {
+            tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
+                            : tr("Line %1: %2  (not Component.field)").arg(e.line).arg(e.text));
+        }
+        _footer->setToolTip(tip.join(QLatin1Char('\n')));
+        _footer->show();
     }
 
-    bool PinnedPropertiesWidget::isAutoPinned(qulonglong entity, const QString& component, const QString& path) const
+    bool PinnedPropertiesWidget::isFromPinList(qulonglong entity, const QString& component, const QString& path) const
     {
         const auto it = _rows.constFind(_key({ entity, component, path, 0 }));
         return it != _rows.constEnd() && it->rule >= 0;
     }
 
-    QSet<QString> PinnedPropertiesWidget::autoPinnedPaths(qulonglong entity, const QString& component) const
+    QSet<QString> PinnedPropertiesWidget::pinListPaths(qulonglong entity, const QString& component) const
     {
         QSet<QString> out;
         for (const Row& r : _rows)
@@ -914,105 +911,6 @@ namespace rpe
             if (r.rule >= 0 && r.key.entity == entity && r.key.component == component)
             {
                 out.insert(r.key.path);
-            }
-        }
-        return out;
-    }
-
-    void PinnedPropertiesWidget::setDefaultAutoPins(const QVector<AutoPinRule>& rules)
-    {
-        _defaults = rules;
-        if (!_rulesSaved && _rules != rules)
-        {
-            // Nothing of the user's own yet: the defaults are the rules (not saved,
-            // so a later default list still applies).
-            const QVector<AutoPinRule> old = _rules;
-            _rules = rules;
-            _rulesChanged(old, false);
-        }
-    }
-
-    QVector<AutoPinRule> PinnedPropertiesWidget::defaultAutoPins() const
-    {
-        return _defaults;
-    }
-
-    void PinnedPropertiesWidget::_rulesChanged(const QVector<AutoPinRule>& old, bool save)
-    {
-        // Show the change at once — the producer confirms it a pump later: targets
-        // of a removed rule go, the rest follow their rule to its new index.
-        QVector<MirrorChannel::AutoPinTarget> kept;
-        for (MirrorChannel::AutoPinTarget t : _autoTargets)
-        {
-            const int now = (t.rule >= 0 && t.rule < old.size()) ? _rules.indexOf(old[t.rule]) : -1;
-            if (now >= 0)
-            {
-                t.rule = now;
-                kept.append(t);
-            }
-        }
-        _autoTargets = kept;
-        _pushAutoPins();
-        _syncRows();
-        if (save)
-        {
-            _saveSettings();
-        }
-        emit autoPinsChanged();
-    }
-
-    void PinnedPropertiesWidget::editAutoPins()
-    {
-        AutoPinDialog dlg(_rules, _defaults, this);
-        if (dlg.exec() == QDialog::Accepted)
-        {
-            setAutoPins(dlg.rules());
-        }
-    }
-
-    QByteArray PinnedPropertiesWidget::autoPinsToJson(const QVector<AutoPinRule>& rules)
-    {
-        QJsonArray arr;
-        for (const AutoPinRule& r : rules)
-        {
-            QJsonObject o;
-            o.insert(QStringLiteral("component"), r.component);
-            o.insert(QStringLiteral("field"), r.field);
-            if (!r.entity.isEmpty())
-            {
-                o.insert(QStringLiteral("entity"), r.entity);
-            }
-            arr.append(o);
-        }
-        QJsonObject root;
-        root.insert(QStringLiteral("autoPins"), arr);
-        return QJsonDocument(root).toJson(QJsonDocument::Indented);
-    }
-
-    QVector<AutoPinRule> PinnedPropertiesWidget::autoPinsFromJson(const QByteArray& json, bool* ok)
-    {
-        QVector<AutoPinRule> out;
-        QJsonParseError err {};
-        const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
-        const bool valid = err.error == QJsonParseError::NoError && doc.isObject()
-            && doc.object().value(QStringLiteral("autoPins")).isArray();
-        if (ok)
-        {
-            *ok = valid;
-        }
-        if (!valid)
-        {
-            return out;
-        }
-        for (const QJsonValue& v : doc.object().value(QStringLiteral("autoPins")).toArray())
-        {
-            const QJsonObject o = v.toObject();
-            AutoPinRule r { o.value(QStringLiteral("component")).toString().trimmed(),
-                            o.value(QStringLiteral("field")).toString().trimmed(),
-                            o.value(QStringLiteral("entity")).toString().trimmed() };
-            if (!r.component.isEmpty() && !r.field.isEmpty() && !out.contains(r))
-            {
-                out.append(r);
             }
         }
         return out;
@@ -1284,10 +1182,15 @@ namespace rpe
             it->setFirstColumnSpanned(true);
             return it;
         };
+        // A row from the pin list file says where in the file it comes from.
+        const auto ruleNote = [&](int rule) {
+            const int i = rule >= 0 ? _entryRule.indexOf(rule) : -1;
+            return i >= 0 ? QStringLiteral("\n") + tr("From the pin list file, line %1").arg(_pinList.entries[i].line) : QString();
+        };
         const auto makeField = [&](QTreeWidgetItem* parent, const Row& r) {
             auto* it = new QTreeWidgetItem(parent);
             it->setText(0, r.field);
-            it->setToolTip(0, QStringLiteral("#%1  %2.%3").arg(r.key.entity).arg(r.key.component, r.key.path));
+            it->setToolTip(0, QStringLiteral("#%1  %2.%3").arg(r.key.entity).arg(r.key.component, r.key.path) + ruleNote(r.rule));
             it->setData(0, PinKindRole, FieldRow);
             it->setData(0, PinRuleRole, r.rule >= 0);
             it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
@@ -1358,7 +1261,7 @@ namespace rpe
                 {
                     const Row* first = *std::find_if(g.second.cbegin(), g.second.cend(), [&](const Row* r) { return r->key.path == path; });
                     QTreeWidgetItem* fItem = makeField(cItem, *first);
-                    fItem->setToolTip(0, QStringLiteral("%1.%2").arg(g.first, path));
+                    fItem->setToolTip(0, QStringLiteral("%1.%2").arg(g.first, path) + ruleNote(first->rule));
                     bool anyRule = false;
                     for (int i = 0; i < entities.size(); ++i)
                     {
@@ -1402,7 +1305,7 @@ namespace rpe
         // group's match shows everything in it); a group when anything in it shows.
         std::function<bool(QTreeWidgetItem*, bool)> apply = [&](QTreeWidgetItem* it, bool inherited) {
             const bool self = text.isEmpty() || it->text(0).contains(text, Qt::CaseInsensitive)
-                || it->toolTip(0).contains(text, Qt::CaseInsensitive);
+                || it->toolTip(0).section(QLatin1Char('\n'), 0, 0).contains(text, Qt::CaseInsensitive);
             bool show = inherited || self;
             if (it->childCount() > 0)
             {
@@ -1468,7 +1371,9 @@ namespace rpe
         if (_channel->pollAutoPinTargets(targets))
         {
             _autoTargets = targets;
+            _targetsPending = false;
             _syncRows();
+            _updateFooter();
         }
         const auto updates = _channel->pollPinValues();
         for (const auto& u : updates)
@@ -1557,32 +1462,25 @@ namespace rpe
         {
             const Row r = *row; // the menu may change _rows
             connect(menu.addAction(tr("Copy value")), &QAction::triggered, this, [r] { QApplication::clipboard()->setText(r.text); });
-            menu.addSeparator();
-            if (r.rule >= 0)
+            // A row from the pin list file goes away by deleting its line there.
+            if (r.rule < 0)
             {
-                connect(menu.addAction(tr("Remove auto-pin (every entity)")), &QAction::triggered, this, [this, r] {
-                    removeAutoPin(r.rule);
-                });
-            }
-            else
-            {
+                menu.addSeparator();
                 connect(menu.addAction(tr("Unpin")), &QAction::triggered, this, [this, r] {
                     unpin(r.key.entity, r.key.component, r.key.path);
                 });
-                if (r.key.rawId == 0)
-                {
-                    connect(menu.addAction(tr("Pin on every entity (auto-pin)")), &QAction::triggered, this, [this, r] {
-                        addAutoPin({ r.key.component, r.key.path, QString() });
-                    });
-                }
             }
         }
         if (!_manual.isEmpty())
         {
-            connect(menu.addAction(tr("Unpin all (auto-pins stay)")), &QAction::triggered, this, &PinnedPropertiesWidget::clearPins);
+            menu.addSeparator();
+            connect(menu.addAction(tr("Unpin all (the pin list file's rows stay)")), &QAction::triggered, this,
+                    &PinnedPropertiesWidget::clearPins);
         }
-        menu.addSeparator();
-        connect(menu.addAction(tr("Auto-pins\u2026")), &QAction::triggered, this, &PinnedPropertiesWidget::editAutoPins);
+        if (menu.isEmpty())
+        {
+            return;
+        }
         menu.exec(_tree->viewport()->mapToGlobal(pos));
     }
 
@@ -1665,8 +1563,7 @@ namespace rpe
 
     QByteArray PinnedPropertiesWidget::saveState() const
     {
-        QJsonObject o = QJsonDocument::fromJson(autoPinsToJson(_rules)).object();
-        o.insert(QStringLiteral("autoPinsSaved"), _rulesSaved);
+        QJsonObject o;
         o.insert(QStringLiteral("viewMode"), viewModeName(_mode));
         o.insert(QStringLiteral("propertyColumn"), _split[0]);
         o.insert(QStringLiteral("propertyColumnSideBySide"), _split[1]);
@@ -1675,10 +1572,10 @@ namespace rpe
 
     bool PinnedPropertiesWidget::restoreState(const QByteArray& state)
     {
-        return _applyState(state, true);
+        return _applyState(state);
     }
 
-    bool PinnedPropertiesWidget::_applyState(const QByteArray& state, bool includeRules)
+    bool PinnedPropertiesWidget::_applyState(const QByteArray& state)
     {
         QJsonParseError err {};
         const QJsonDocument doc = QJsonDocument::fromJson(state, &err);
@@ -1696,13 +1593,6 @@ namespace rpe
             const QSignalBlocker block(_viewCombo);
             _viewCombo->setCurrentIndex(m == ViewMode::SideBySide ? 1 : 0);
             _mode = m;
-        }
-        if (includeRules && o.value(QStringLiteral("autoPinsSaved")).toBool())
-        {
-            const QVector<AutoPinRule> old = _rules;
-            _rules = autoPinsFromJson(state);
-            _rulesSaved = true;
-            _rulesChanged(old, false);
         }
         _rebuildView();
         return true;
@@ -1727,26 +1617,6 @@ namespace rpe
             _viewCombo->setCurrentIndex(m == ViewMode::SideBySide ? 1 : 0);
             _mode = m;
         }
-        if (s.value(QStringLiteral("autoPinsSaved")).toBool())
-        {
-            QVector<AutoPinRule> rules;
-            const int n = s.beginReadArray(QStringLiteral("autoPins"));
-            for (int i = 0; i < n; ++i)
-            {
-                s.setArrayIndex(i);
-                AutoPinRule r { s.value(QStringLiteral("component")).toString(), s.value(QStringLiteral("field")).toString(),
-                                s.value(QStringLiteral("entity")).toString() };
-                if (!r.component.isEmpty() && !r.field.isEmpty() && !rules.contains(r))
-                {
-                    rules.append(r);
-                }
-            }
-            s.endArray();
-            const QVector<AutoPinRule> old = _rules;
-            _rules = rules;
-            _rulesSaved = true;
-            _rulesChanged(old, false);
-        }
         s.endGroup();
         _rebuildView();
     }
@@ -1764,26 +1634,12 @@ namespace rpe
         s.setValue(QStringLiteral("viewMode"), viewModeName(_mode));
         s.setValue(QStringLiteral("propertyColumn"), _split[0]);
         s.setValue(QStringLiteral("propertyColumnSideBySide"), _split[1]);
-        if (_rulesSaved)
-        {
-            s.setValue(QStringLiteral("autoPinsSaved"), true);
-            s.remove(QStringLiteral("autoPins"));
-            s.beginWriteArray(QStringLiteral("autoPins"), _rules.size());
-            for (int i = 0; i < _rules.size(); ++i)
-            {
-                s.setArrayIndex(i);
-                s.setValue(QStringLiteral("component"), _rules[i].component);
-                s.setValue(QStringLiteral("field"), _rules[i].field);
-                s.setValue(QStringLiteral("entity"), _rules[i].entity);
-            }
-            s.endArray();
-        }
         s.endGroup();
         s.sync();
         if (s.status() != QSettings::NoError && !_saveWarned)
         {
             _saveWarned = true;
-            qWarning("PinnedPropertiesWidget: could not save the auto-pins to %s (QSettings status %d)",
+            qWarning("PinnedPropertiesWidget: could not save its settings to %s (QSettings status %d)",
                      qPrintable(s.fileName()), static_cast<int>(s.status()));
         }
     }

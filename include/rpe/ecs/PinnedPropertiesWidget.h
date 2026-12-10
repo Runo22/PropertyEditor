@@ -9,14 +9,15 @@
 #include <QPair>
 #include <QSet>
 #include <QSettings>
+#include <QStringList>
 #include <QWidget>
 
 #include <memory>
 
 class QComboBox;
+class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
-class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QTimer;
@@ -26,30 +27,27 @@ namespace rpe
 
     class EcsMirror;
 
-    // An auto-pin rule: watch `field` on every entity that has a component matching
-    // `component` ('*' / '?' allowed), optionally only entities whose name matches
-    // `entity`. See MirrorChannel::AutoPinRule.
-    using AutoPinRule = MirrorChannel::AutoPinRule;
-
     // ─────────────────────────────────────────────────────────────────────────────
     //  PinnedPropertiesWidget — a WATCH LIST of pinned properties, across any
     //  number of entities and components, each row showing the live value and
     //  (optionally) editing it in place.
     //
     //  Two kinds of rows:
+    //   - the PIN LIST FILE (setPinListFile): a plain text file, one
+    //     "Component.field" per line, that a technician edits in Notepad. Each line
+    //     shows the field on every entity that has it — also entities created
+    //     later, or destroyed and created again. The file reloads by itself when it
+    //     is saved; the app never writes it. See parsePinList for the format.
     //   - pins: one entity + component + path, added by hand ("Pin to watch list");
-    //     they last as long as the entity and component do;
-    //   - auto-pins: RULES (component + field, no entity) that put the field of
-    //     every entity having it in the list — also entities created later, or
-    //     destroyed and created again. Rules are kept across runs (see below).
+    //     they last as long as the entity and component do.
     //
     //  Shown by entity (entity → component → field | value) or side by side (one
     //  value column per entity). Pinning is NOT a local edit: pinned values keep
-    //  following the simulation.
+    //  following the simulation. A footer reports lines that match nothing.
     //
-    //  Persistence: the auto-pin rules, the view and the column split are saved
-    //  under settingsGroup(), "rpe/PinnedProperties" by default, and loaded when
-    //  the widget is created. Nothing to wire. Where:
+    //  Persistence: the view and the column split are saved under settingsGroup(),
+    //  "rpe/PinnedProperties" by default, and loaded when the widget is created.
+    //  Where:
     //    - setSettingsFile(path) given: that file (e.g. the host's own INI);
     //    - else, QCoreApplication::organizationName() set: the application's
     //      default QSettings (the registry on Windows);
@@ -74,6 +72,27 @@ namespace rpe
             SideBySide, // component → field | one value column per entity
         };
 
+        // One line of a pin list file that names a field (see parsePinList).
+        struct PinListEntry
+        {
+            int line = 0;      // 1-based line number in the file
+            QString text;      // the line as written (trimmed, comment removed)
+            QString group;     // the [Title] above it; empty before the first one
+            QString component; // the text before the first '.'
+            QString field;     // the rest: a property-grid path ("gear.[0].load")
+            bool valid = false; // false: not "Component.field"
+            bool operator==(const PinListEntry& o) const
+            {
+                return line == o.line && text == o.text && group == o.group && component == o.component
+                    && field == o.field && valid == o.valid;
+            }
+        };
+        struct PinList
+        {
+            QVector<PinListEntry> entries; // field lines, in file order
+            QStringList groups;            // [Title]s, in file order
+        };
+
         explicit PinnedPropertiesWidget(QWidget* parent = nullptr);
         ~PinnedPropertiesWidget() override;
 
@@ -82,34 +101,49 @@ namespace rpe
         void setMirror(EcsMirror* mirror);
         void setChannel(std::shared_ptr<MirrorChannel> channel);
 
-        // The pins added by hand (auto-pin targets are not in here).
+        // The pins added by hand (the pin list file's rows are not in here).
         QVector<MirrorChannel::PinKey> pins() const;
-        // True if the property is in the list: pinned by hand or by an auto-pin rule.
+        // True if the property is in the list: pinned by hand or by the pin list file.
         bool isPinned(qulonglong entity, const QString& component, const QString& path) const;
-        // Paths in the list for one entity+component (pins and auto-pins) — for
-        // tinting rows in a property tree.
+        // Paths in the list for one entity+component (both kinds) — for tinting
+        // rows in a property tree.
         QSet<QString> pinnedPaths(qulonglong entity, const QString& component) const;
 
-        // ── Auto-pins ────────────────────────────────────────────────────────────
-        QVector<AutoPinRule> autoPins() const;
-        // Replace / add / remove rules. Saved (see settingsGroup()).
-        void setAutoPins(const QVector<AutoPinRule>& rules);
-        bool addAutoPin(const AutoPinRule& rule); // false: empty or already there
-        void removeAutoPin(int index);
-        // Remove the rule that put this target in the list. False if none did.
-        bool removeAutoPinFor(qulonglong entity, const QString& component, const QString& path);
-        bool isAutoPinned(qulonglong entity, const QString& component, const QString& path) const;
-        QSet<QString> autoPinnedPaths(qulonglong entity, const QString& component) const;
-        // The rules used while none were saved yet (first run, or never changed),
-        // and by the dialog's "Restore defaults". Not saved themselves: a later
-        // default list applies as long as the user hasn't changed the rules.
-        void setDefaultAutoPins(const QVector<AutoPinRule>& rules);
-        QVector<AutoPinRule> defaultAutoPins() const;
+        // ── Pin list file ────────────────────────────────────────────────────────
+        // The format, one item per line:
+        //   Component.field      a field to show, on every entity that has it. The
+        //                        component is the text before the first '.' (a
+        //                        scoped name uses "::": sim::FlightData.altitude);
+        //                        the field is the rest, in property-grid path syntax
+        //                        (gear.[0].load). '*' / '?' work in the component.
+        //   [Title]              starts a group
+        //   # ...                a comment (also after an entry)
+        // Blank lines are ignored. The order of the file is the order on screen.
+        static PinList parsePinList(const QString& text);
 
-        // Rules as JSON — what Export… / Import… in the dialog write and read:
-        // { "autoPins": [ { "component": "...", "field": "...", "entity": "..." } ] }
-        static QByteArray autoPinsToJson(const QVector<AutoPinRule>& rules);
-        static QVector<AutoPinRule> autoPinsFromJson(const QByteArray& json, bool* ok = nullptr);
+        // Watch this file ("" = none). It is read now and again whenever it is
+        // saved (also when an editor saves by replacing the file, or the file is
+        // created later). The app never writes it.
+        void setPinListFile(const QString& path);
+        QString pinListFile() const
+        {
+            return _pinListPath;
+        }
+        // Read the file again now (normally not needed: saving it is enough).
+        void reloadPinList();
+        // The file's field lines as last read.
+        QVector<PinListEntry> pinListEntries() const
+        {
+            return _pinList.entries;
+        }
+        // Lines that show nothing right now: not "Component.field", or no entity
+        // has that component and field. Empty while the first answer from the
+        // simulation is still on its way, and without a channel only the
+        // malformed lines are reported.
+        QVector<PinListEntry> unmatchedPinListLines() const;
+        // True if the row is there because of the pin list file.
+        bool isFromPinList(qulonglong entity, const QString& component, const QString& path) const;
+        QSet<QString> pinListPaths(qulonglong entity, const QString& component) const;
 
         // ── View ─────────────────────────────────────────────────────────────────
         void setViewMode(ViewMode mode);
@@ -120,7 +154,7 @@ namespace rpe
         // The built-in "Pinned properties" title row. Hide it when the host already
         // titles the widget (e.g. a dock tab), so it isn't shown twice.
         void setTitleVisible(bool visible);
-        // The filter / view / "Auto-pins…" row.
+        // The filter / view row.
         void setToolbarVisible(bool visible);
 
         // ── Persistence ──────────────────────────────────────────────────────────
@@ -149,18 +183,17 @@ namespace rpe
     public slots:
         void pin(qulonglong entity, const QString& entityLabel, const QString& component, const QString& path, qulonglong rawId = 0);
         void unpin(qulonglong entity, const QString& component, const QString& path);
-        // Remove every pin added by hand (auto-pins stay — they are rules).
+        // Remove every pin added by hand (the pin list file's rows stay).
         void clearPins();
-        // Open the auto-pin rules dialog.
-        void editAutoPins();
         // One poll cycle (also runs on the internal ~30 Hz timer). Public so tests
         // and hosts can force an immediate refresh.
         void pollNow();
 
     signals:
-        // The set of rows changed (a pin, or what the auto-pins resolve to).
+        // The set of rows changed (a pin, or what the pin list file resolves to).
         void pinsChanged();
-        void autoPinsChanged();
+        // The pin list file was (re)read and its content changed.
+        void pinListChanged();
 
     protected:
         bool eventFilter(QObject* watched, QEvent* event) override;
@@ -174,7 +207,7 @@ namespace rpe
         {
             MirrorChannel::PinKey key;
             QString entityLabel;
-            int rule = -1;        // >= 0: put here by auto-pin rule #rule
+            int rule = -1;        // >= 0: put here by pin list rule #rule
             int manualOrder = -1; // >= 0: pinned by hand (in this order)
             QString text;         // the value as shown
             bool missing = false; // the path doesn't resolve right now
@@ -187,9 +220,11 @@ namespace rpe
     private:
         void _setupUi();
         void _pushPins(); // send the hand-made pin set to the channel
-        void _pushAutoPins();
-        void _rulesChanged(const QVector<AutoPinRule>& old, bool save);
-        void _syncRows();    // rows = pins ∪ auto targets
+        void _pushRules();
+        void _setPinList(const PinList& list, bool fileOk);
+        void _watchPinListFile();
+        void _updateFooter();
+        void _syncRows();    // rows = pins ∪ pin list targets
         void _rebuildView(); // the tree from the rows
         void _applyFilter();
         void _applyColumnSplit();
@@ -203,7 +238,7 @@ namespace rpe
         void _resolveSettingsStore();
         std::unique_ptr<QSettings> _openSettings() const;
         void _scheduleSave();
-        bool _applyState(const QByteArray& state, bool includeRules);
+        bool _applyState(const QByteArray& state);
         static QString _key(const MirrorChannel::PinKey& k);
 
         struct ManualPin
@@ -217,17 +252,25 @@ namespace rpe
         QWidget* _toolbar = nullptr;
         QLineEdit* _filter = nullptr;
         QComboBox* _viewCombo = nullptr;
-        QPushButton* _rulesButton = nullptr;
         QTreeWidget* _tree = nullptr;
+        QLabel* _footer = nullptr;
         QTimer* _timer = nullptr;
         QTimer* _saveTimer = nullptr;
 
         QVector<ManualPin> _manual;
         int _manualSeq = 0;
-        QVector<AutoPinRule> _rules;
-        QVector<AutoPinRule> _defaults;
-        bool _rulesSaved = false; // the user's own rules are in the settings
+
+        // The pin list file and what it resolves to.
+        QString _pinListPath;
+        PinList _pinList;
+        bool _pinListFileOk = true; // the file could be read (or no file is set)
+        QFileSystemWatcher* _watcher = nullptr;
+        QTimer* _reloadTimer = nullptr;
+        QVector<MirrorChannel::AutoPinRule> _rules; // one per distinct Component.field
+        QVector<int> _entryRule;                    // pin list entry → rule (-1: malformed)
+        bool _targetsPending = false; // the rules changed; the producer hasn't answered yet
         QVector<MirrorChannel::AutoPinTarget> _autoTargets;
+
         QHash<QString, Row> _rows;                               // by _key()
         QHash<QString, QPair<QTreeWidgetItem*, int>> _cells;     // where each row's value is shown
         QHash<QString, MirrorChannel::PinValue> _orphanValues;   // values that came before their row

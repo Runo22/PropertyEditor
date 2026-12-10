@@ -1,14 +1,17 @@
-// Auto-pins: rules (component + field, no entity) that watch the field on EVERY
-// entity having it, through the mirror:
-//   • matching by component name ('*' / '?'), leaf or full path, an optional
-//     entity-name pattern, and only fields the component really has;
+// The pin list file: a plain text file (one "Component.field" per line) whose
+// lines watch the field on EVERY entity having it, through the mirror:
+//   • the format: comments, [groups], blank lines, BOM / CRLF, malformed lines;
+//   • matching by component name ('*' / '?'), leaf or scoped, and only fields
+//     the component really has;
+//   • "N lines not found" in the footer, the lines in its tooltip;
+//   • the file reloads by itself when saved — also when saved by replacing it,
+//     created later or deleted — and the app never writes it;
 //   • entities created later, destroyed, created again, losing / regaining the
 //     component — the list follows by itself;
-//   • rows in rule order, entities by name; a field pinned both ways shows once;
-//   • editing an auto-pinned value; the "Side by side" view; the filter;
-//   • the rules, the view and the column split kept in QSettings across runs
-//     (and not when persistence is off), defaults, JSON export/import;
-//   • the property grid's "Pin on every entity (auto-pin)" / "Remove auto-pin".
+//   • rows in file order, entities by name; a field pinned both ways shows once;
+//   • editing a value from the file; the "Side by side" view; the filter;
+//   • the view and the column split kept in QSettings (the rules are not);
+//   • the menus: no unpin for rows from the file, no rule entries in the grid.
 #include "pin_test_util.h"
 #include <rpe/core/TypeBridge.h>
 #include <rpe/core/TypeRenderer.h>
@@ -24,13 +27,16 @@
 #include <QAbstractItemDelegate>
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHeaderView>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QThread>
@@ -49,13 +55,13 @@ struct FlightData
     int mode = 0;
 };
 // The same model in two versions: the version is part of the type name.
-struct ExtU_HURJET_B0_V_1_12_T
+struct ExtU_ModelA_V_1_12_T
 {
-    double dFlaperonR_deg = 0.0;
+    double flap_deg = 0.0;
 };
-struct ExtU_HURJET_B0_V_1_13_T
+struct ExtU_ModelA_V_1_13_T
 {
-    double dFlaperonR_deg = 0.0;
+    double flap_deg = 0.0;
 };
 struct Other
 {
@@ -68,10 +74,8 @@ RTTR_REGISTRATION
         .property("calibrated_airspeed", &FlightData::calibrated_airspeed)
         .property("altitude", &FlightData::altitude)
         .property("mode", &FlightData::mode);
-    rttr::registration::class_<ExtU_HURJET_B0_V_1_12_T>("ExtU_HURJET_B0_V_1_12_T")
-        .property("dFlaperonR_deg", &ExtU_HURJET_B0_V_1_12_T::dFlaperonR_deg);
-    rttr::registration::class_<ExtU_HURJET_B0_V_1_13_T>("ExtU_HURJET_B0_V_1_13_T")
-        .property("dFlaperonR_deg", &ExtU_HURJET_B0_V_1_13_T::dFlaperonR_deg);
+    rttr::registration::class_<ExtU_ModelA_V_1_12_T>("ExtU_ModelA_V_1_12_T").property("flap_deg", &ExtU_ModelA_V_1_12_T::flap_deg);
+    rttr::registration::class_<ExtU_ModelA_V_1_13_T>("ExtU_ModelA_V_1_13_T").property("flap_deg", &ExtU_ModelA_V_1_13_T::flap_deg);
     rttr::registration::class_<Other>("Other").property("x", &Other::x);
 }
 
@@ -88,28 +92,70 @@ static QString shown(double v)
     return rpe::TypeRenderer::toDisplayString(rttr::variant(v));
 }
 
-using Rule = rpe::AutoPinRule;
+using Widget = rpe::PinnedPropertiesWidget;
 
-// A world + mirror + watch list, persistence off (the settings tests turn it on).
+static bool writeFile(const QString& path, const QByteArray& text)
+{
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(text) == text.size();
+}
+
+static QByteArray readFile(const QString& path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// Let the event loop run for a while (file watcher signals, timers).
+static bool spinUntil(const std::function<bool()>& cond, int ms = 3000)
+{
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (cond())
+            return true;
+        QThread::msleep(10);
+    }
+    return cond();
+}
+
+// A world + mirror + watch list + a pin list file in a scratch folder,
+// persistence off (the settings tests turn it on).
 struct Env
 {
+    QTemporaryDir dir;
+    QString list;
     flecs::world world;
     rpe::EcsMirror mirror;
-    rpe::PinnedPropertiesWidget w;
+    Widget w;
     QTreeWidget* tree = nullptr;
+    QLabel* footer = nullptr;
 
     Env()
     {
+        list = dir.path() + "/pins.txt";
         w.setSettingsGroup(QString());
         mirror.attach(&world);
         w.setChannel(mirror.channel());
         w.resize(600, 400);
         w.show();
         tree = w.findChild<QTreeWidget*>();
+        footer = w.findChild<QLabel*>("pinListFooter");
     }
     ~Env()
     {
         mirror.detach();
+    }
+    // Write the file and make the widget read it (as saving it in Notepad would).
+    void setList(const QByteArray& text)
+    {
+        writeFile(list, text);
+        if (w.pinListFile().isEmpty())
+            w.setPinListFile(list);
+        else
+            w.reloadPinList();
     }
     void pump(int n = 1)
     {
@@ -120,8 +166,8 @@ struct Env
             QCoreApplication::processEvents();
         }
     }
-    // Pump until `cond` holds (auto-pin targets are re-resolved every ~250 ms).
-    bool waitFor(const std::function<bool()>& cond, int ms = 2000)
+    // Pump until `cond` holds (targets are re-resolved every ~250 ms).
+    bool waitFor(const std::function<bool()>& cond, int ms = 3000)
     {
         QElapsedTimer t;
         t.start();
@@ -173,98 +219,212 @@ struct Env
         }
         return out;
     }
+    QString footerText() const
+    {
+        return footer && footer->isVisibleTo(&w) ? footer->text() : QString();
+    }
 };
 
-// ── 0. The wildcard rule ────────────────────────────────────────────────────────
-static void testMatching()
+// ── 0. The format ───────────────────────────────────────────────────────────────
+static void testParser()
 {
-    printf("\n-- wildcard matching --\n");
-    check("'*' spans any text", Rule::matches("ExtU_*_T", "ExtU_HURJET_B0_V_1_12_T"));
+    printf("\n-- the pin list format --\n");
+    using Rule = rpe::MirrorChannel::AutoPinRule;
+    check("'*' spans any text", Rule::matches("ExtU_*_T", "ExtU_ModelA_V_1_12_T"));
     check("'?' is one character", Rule::matches("a?c", "abc") && !Rule::matches("a?c", "ac"));
-    check("the whole text must match", !Rule::matches("ab", "abc") && !Rule::matches("bc", "abc"));
     check("case doesn't matter", Rule::matches("flightdata", "FlightData"));
-    check("an empty pattern matches everything", Rule::matches("", "anything") && Rule::matches("*", ""));
-    check("several stars backtrack", Rule::matches("*a*b*c", "xxaxxbxxc") && !Rule::matches("*a*b*c", "xxaxxcxxb"));
+
+    const QString text = QString::fromUtf8("\xEF\xBB\xBF# Pinned properties: one per line.\r\n"
+                                           "FlightData.altitude\r\n"
+                                           "\r\n"
+                                           "[Flight]\r\n"
+                                           "  FlightData.calibrated_airspeed   # trailing comment\r\n"
+                                           "sim::Gear.gear.[0].load\r\n"
+                                           "[ Controls ]\r\n"
+                                           "ExtU_*_T.flap_deg\n"
+                                           "just_a_word\n"
+                                           ".x\n"
+                                           "Y.\n"
+                                           "# [Not a group]\n");
+    const Widget::PinList list = Widget::parsePinList(text);
+    check("groups in file order, comments and blanks skipped", list.groups == QStringList({ "Flight", "Controls" }));
+    check("one entry per field line", list.entries.size() == 7);
+    if (list.entries.size() == 7)
+    {
+        const auto& e = list.entries;
+        check("a BOM and CRLF don't get in the way",
+              e[0].valid && e[0].component == "FlightData" && e[0].field == "altitude" && e[0].line == 2 && e[0].group.isEmpty());
+        check("a line keeps its group and line number; a trailing comment goes",
+              e[1].group == "Flight" && e[1].line == 5 && e[1].text == "FlightData.calibrated_airspeed"
+                  && e[1].field == "calibrated_airspeed");
+        check("the component is the text before the first '.' (scoped with ::)",
+              e[2].component == "sim::Gear" && e[2].field == "gear.[0].load" && e[2].valid);
+        check("group titles are trimmed", e[3].group == "Controls" && e[3].component == "ExtU_*_T");
+        check("malformed lines are kept, marked invalid", !e[4].valid && !e[5].valid && !e[6].valid && e[4].line == 9);
+    }
+    check("an empty file: nothing", Widget::parsePinList(QString()).entries.isEmpty());
 }
 
-// ── 1. Rules resolve to every entity that has the field ─────────────────────────
+// ── 1. Lines resolve to every entity that has the field ────────────────────────
 static void testRules()
 {
-    printf("\n-- rules --\n");
+    printf("\n-- lines --\n");
     Env env;
-    auto jet1 = env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 1 }).set<ExtU_HURJET_B0_V_1_12_T>({ -2.5 });
-    auto jet2 = env.world.entity("Jet_2").set<FlightData>({ 200.0, 6000.0, 2 }).set<ExtU_HURJET_B0_V_1_13_T>({ 1.5 });
+    auto jet1 = env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 1 }).set<ExtU_ModelA_V_1_12_T>({ -2.5 });
+    auto jet2 = env.world.entity("Jet_2").set<FlightData>({ 200.0, 6000.0, 2 }).set<ExtU_ModelA_V_1_13_T>({ 1.5 });
     env.world.entity("Truck").set<Other>({});
-    rpe::TypeBridge::registerTypes<FlightData, ExtU_HURJET_B0_V_1_12_T, ExtU_HURJET_B0_V_1_13_T, Other>();
+    rpe::TypeBridge::registerTypes<FlightData, ExtU_ModelA_V_1_12_T, ExtU_ModelA_V_1_13_T, Other>();
 
-    check("addAutoPin takes a rule", env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" }));
-    check("...but not the same one twice", !env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" }));
-    check("...nor an empty one", !env.w.addAutoPin({ "", "x", "" }) && !env.w.addAutoPin({ "FlightData", " ", "" }));
-    check("one rule → a row on every entity that has it",
+    const QByteArray text = "FlightData.calibrated_airspeed\n";
+    env.setList(text);
+    check("one line → a row on every entity that has it",
           env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == shown(100.0)
                                    && env.value("Jet_2", "FlightData.calibrated_airspeed") == shown(200.0); }));
     check("...entities without the component get none", !env.entityGroups().contains("Truck"));
-    check("auto-pinned rows are not hand-made pins", env.w.pins().isEmpty());
-    check("isAutoPinned / isPinned", env.w.isAutoPinned(jet1.id(), "FlightData", "calibrated_airspeed")
-                                         && env.w.isPinned(jet2.id(), "FlightData", "calibrated_airspeed"));
-    check("autoPinnedPaths (for the grid's tint and menu)",
-          env.w.autoPinnedPaths(jet1.id(), "FlightData") == QSet<QString>({ "calibrated_airspeed" }));
+    check("rows from the file are not hand-made pins", env.w.pins().isEmpty());
+    check("isFromPinList / isPinned", env.w.isFromPinList(jet1.id(), "FlightData", "calibrated_airspeed")
+                                          && env.w.isPinned(jet2.id(), "FlightData", "calibrated_airspeed"));
+    check("pinListPaths (for the grid's tint)", env.w.pinListPaths(jet1.id(), "FlightData") == QSet<QString>({ "calibrated_airspeed" }));
+    check("the row's tooltip names the file line", pintest::row(env.tree, "calibrated_airspeed")
+                                                       && pintest::row(env.tree, "calibrated_airspeed")->toolTip(0).contains("line 1"));
 
-    env.w.addAutoPin({ "FlightData", "altitude", "Jet_1" });
-    check("an entity pattern limits the rule",
-          env.waitFor([&] { return env.value("Jet_1", "FlightData.altitude") == shown(5000.0); })
-              && env.value("Jet_2", "FlightData.altitude") == "<no row>");
-
-    env.w.addAutoPin({ "ExtU_HURJET_*_T", "dFlaperonR_deg", "" });
+    env.setList("FlightData.calibrated_airspeed\nFlightData.altitude\nExtU_ModelA_*_T.flap_deg\nFlightData.no_such_field\n");
     check("a component pattern matches both model versions",
-          env.waitFor([&] { return env.value("Jet_1", "ExtU_HURJET_B0_V_1_12_T.dFlaperonR_deg") == shown(-2.5)
-                                   && env.value("Jet_2", "ExtU_HURJET_B0_V_1_13_T.dFlaperonR_deg") == shown(1.5); }));
-
-    env.w.addAutoPin({ "FlightData", "no_such_field", "" });
-    env.pump(3);
+          env.waitFor([&] { return env.value("Jet_1", "ExtU_ModelA_V_1_12_T.flap_deg") == shown(-2.5)
+                                   && env.value("Jet_2", "ExtU_ModelA_V_1_13_T.flap_deg") == shown(1.5); }));
     check("a field the component doesn't have gives no row",
           !env.rowsOf("Jet_1").join(',').contains("no_such_field") && !env.rowsOf("Jet_2").join(',').contains("no_such_field"));
-
-    check("entities by name, rows in rule order (component groups where their first rule is)",
+    check("entities by name, rows in file order",
           env.entityGroups() == QStringList({ "Jet_1", "Jet_2" })
               && env.rowsOf("Jet_1") == QStringList({ "FlightData.calibrated_airspeed", "FlightData.altitude",
-                                                       "ExtU_HURJET_B0_V_1_12_T.dFlaperonR_deg" }));
-    // Move altitude first.
-    auto rules = env.w.autoPins();
-    std::swap(rules[0], rules[1]);
-    env.w.setAutoPins(rules);
+                                                       "ExtU_ModelA_V_1_12_T.flap_deg" }));
+
+    // Move altitude first in the file.
+    env.setList("FlightData.altitude\nFlightData.calibrated_airspeed\nExtU_ModelA_*_T.flap_deg\n");
     env.pump(2);
-    check("reordering the rules reorders the rows",
+    check("reordering the lines reorders the rows",
           env.rowsOf("Jet_1").mid(0, 2) == QStringList({ "FlightData.altitude", "FlightData.calibrated_airspeed" }));
 
-    // Live values follow the world.
     jet2.get_mut<FlightData>().calibrated_airspeed = 250.0;
     check("values follow the simulation", env.waitFor([&] { return env.value("Jet_2", "FlightData.calibrated_airspeed") == shown(250.0); }));
 
-    // Removing a rule shows at once (before the producer confirms it).
-    env.w.removeAutoPin(env.w.autoPins().indexOf(Rule { "ExtU_HURJET_*_T", "dFlaperonR_deg", "" }));
-    check("removing a rule removes its rows at once", !env.rowsOf("Jet_1").join(',').contains("dFlaperonR_deg"));
+    // Deleting a line shows at once (before the producer confirms it).
+    env.setList("FlightData.altitude\nFlightData.calibrated_airspeed\n");
+    check("deleting a line removes its rows at once", !env.rowsOf("Jet_1").join(',').contains("flap_deg"));
     env.pump(3);
-    check("...and they stay gone", !env.rowsOf("Jet_2").join(',').contains("dFlaperonR_deg"));
-    check("removeAutoPinFor drops the rule behind a row",
-          env.w.removeAutoPinFor(jet1.id(), "FlightData", "altitude") && env.rowsOf("Jet_1").size() == 1);
+    check("...and they stay gone", !env.rowsOf("Jet_2").join(',').contains("flap_deg"));
+
+    // The same line twice.
+    env.setList("FlightData.altitude\nFlightData.altitude\n");
+    env.pump(3);
+    check("the same field twice shows once", env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.altitude" }); }));
 }
 
-// ── 2. Entities come and go ─────────────────────────────────────────────────────
+// ── 2. "N lines not found" ──────────────────────────────────────────────────────
+static void testNotFound()
+{
+    printf("\n-- not found --\n");
+    {
+        Widget w; // no channel: only malformed lines can be told
+        w.setSettingsGroup(QString());
+        w.show();
+        auto* footer = w.findChild<QLabel*>("pinListFooter");
+        check("no file: no footer", footer && !footer->isVisibleTo(&w));
+        QTemporaryDir dir;
+        const QString f = dir.path() + "/pins.txt";
+        writeFile(f, "FlightData.altitude\nnot a field line\n");
+        w.setPinListFile(f);
+        check("without a simulation only malformed lines count",
+              w.unmatchedPinListLines().size() == 1 && w.unmatchedPinListLines()[0].line == 2
+                  && footer->isVisibleTo(&w) && footer->text() == "1 line not found");
+        check("...the tooltip says why", footer->toolTip().contains("Line 2: not a field line") && footer->toolTip().contains("not Component.field"));
+        w.setPinListFile(dir.path() + "/missing.txt");
+        check("a file that isn't there says so", footer->isVisibleTo(&w) && footer->text() == "Pin list file not found"
+                                                     && w.pinListEntries().isEmpty());
+        w.setPinListFile(QString());
+        check("no file again: no footer", !footer->isVisibleTo(&w));
+    }
+
+    Env env;
+    env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 1 });
+    rpe::TypeBridge::registerTypes<FlightData>();
+    env.setList("[Flight]\nFlightData.altitude\nFlightDta.altitude\nFlightData.altitud\nFlightData.mode\n");
+    check("typos are reported", env.waitFor([&] { return env.footerText() == "2 lines not found"; }));
+    check("...with their line numbers and text",
+          env.footer->toolTip().contains("Line 3: FlightDta.altitude") && env.footer->toolTip().contains("Line 4: FlightData.altitud")
+              && !env.footer->toolTip().contains("Line 2:"));
+    const auto lines = env.w.unmatchedPinListLines();
+    check("unmatchedPinListLines() gives the same", lines.size() == 2 && lines[0].line == 3 && lines[1].line == 4);
+    env.setList("FlightData.altitude\nFlightData.mode\n");
+    check("fixed: the footer goes", env.waitFor([&] { return env.footerText().isEmpty(); }));
+    // A line that matches nothing yet: found once an entity has it.
+    env.setList("FlightData.altitude\nOther.x\n");
+    check("a component no entity has yet: not found", env.waitFor([&] { return env.footerText() == "1 line not found"; }));
+    rpe::TypeBridge::registerTypes<Other>();
+    env.world.entity("Truck").set<Other>({});
+    check("...until one has it", env.waitFor([&] { return env.footerText().isEmpty() && env.entityGroups().contains("Truck"); }));
+}
+
+// ── 3. Live reload ──────────────────────────────────────────────────────────────
+static void testLiveReload()
+{
+    printf("\n-- live reload --\n");
+    Env env;
+    env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 1 });
+    rpe::TypeBridge::registerTypes<FlightData>();
+    int changes = 0;
+    QObject::connect(&env.w, &Widget::pinListChanged, &env.w, [&] { ++changes; });
+
+    // Set before the file exists: it shows up when the file is created.
+    env.w.setPinListFile(env.list);
+    check("the file isn't there yet", env.footerText() == "Pin list file not found");
+    writeFile(env.list, "FlightData.altitude\n");
+    check("creating the file loads it", env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.altitude" }); }));
+
+    // Saved in place (truncate + write).
+    writeFile(env.list, "FlightData.altitude\nFlightData.mode\n");
+    check("saving the file reloads it",
+          env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.altitude", "FlightData.mode" }); }));
+
+    // Saved by replacing it: write a temp file and rename it over.
+    const QString tmp = env.dir.path() + "/pins.txt.tmp";
+    writeFile(tmp, "FlightData.calibrated_airspeed\n");
+    QFile::remove(env.list);
+    QFile::rename(tmp, env.list);
+    check("saving by replacing the file reloads it",
+          env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.calibrated_airspeed" }); }));
+    writeFile(env.list, "FlightData.mode\n");
+    check("...and it is still watched after that", env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.mode" }); }));
+
+    // Saved with no change: nothing to do.
+    const int before = changes;
+    writeFile(env.list, "FlightData.mode\n");
+    spinUntil([] { return false; }, 400);
+    check("saving without a change changes nothing", changes == before);
+
+    QFile::remove(env.list);
+    check("deleting the file removes its rows",
+          env.waitFor([&] { return env.entityGroups().isEmpty() && env.footerText() == "Pin list file not found"; }));
+    writeFile(env.list, "FlightData.altitude\n");
+    check("...and they come back with it", env.waitFor([&] { return env.rowsOf("Jet_1") == QStringList({ "FlightData.altitude" }); }));
+    check("the app never writes the file", readFile(env.list) == "FlightData.altitude\n");
+}
+
+// ── 4. Entities come and go ─────────────────────────────────────────────────────
 static void testLifecycle()
 {
     printf("\n-- entities come and go --\n");
     Env env;
     env.world.entity("Jet_1").set<FlightData>({ 100.0, 0, 0 });
     rpe::TypeBridge::registerTypes<FlightData>();
-    env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" });
+    env.setList("FlightData.calibrated_airspeed\n");
     check("the first entity shows", env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == shown(100.0); }));
 
     auto late = env.world.entity("Jet_3").set<FlightData>({ 300.0, 0, 0 });
     check("an entity created later shows up by itself",
           env.waitFor([&] { return env.value("Jet_3", "FlightData.calibrated_airspeed") == shown(300.0); }));
     int changed = 0;
-    QObject::connect(&env.w, &rpe::PinnedPropertiesWidget::pinsChanged, &env.w, [&] { ++changed; });
+    QObject::connect(&env.w, &Widget::pinsChanged, &env.w, [&] { ++changed; });
 
     late.destruct();
     check("a destroyed entity's rows go", env.waitFor([&] { return !env.entityGroups().contains("Jet_3"); }));
@@ -282,7 +442,6 @@ static void testLifecycle()
           env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == shown(111.0); }));
     check("entities stay in name order", env.entityGroups() == QStringList({ "Jet_1", "Jet_3" }));
 
-    // A prefab with the component is not an entity to watch.
     env.world.prefab("JetPrefab").set<FlightData>({ 1.0, 0, 0 });
     env.pump(30);
     QThread::msleep(300);
@@ -290,15 +449,35 @@ static void testLifecycle()
     check("prefabs are not watched", !env.entityGroups().contains("JetPrefab"));
 }
 
-// ── 3. Pins and auto-pins together, editing ─────────────────────────────────────
+// ── 5. Hand-made pins and the file together, editing, the menu ─────────────────
+static QStringList widgetMenu(Widget& w, QTreeWidget* tree, QTreeWidgetItem* row)
+{
+    QStringList labels;
+    if (!row)
+        return labels;
+    tree->scrollToItem(row);
+    const QPoint pos = tree->visualItemRect(row).center();
+    QTimer::singleShot(0, [&labels] {
+        if (auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
+        {
+            for (QAction* a : m->actions())
+                if (!a->isSeparator())
+                    labels << a->text();
+            m->close();
+        }
+    });
+    QMetaObject::invokeMethod(&w, "_onContextMenu", Qt::DirectConnection, Q_ARG(QPoint, pos));
+    return labels;
+}
+
 static void testPinsAndEditing()
 {
-    printf("\n-- pins + auto-pins, editing --\n");
+    printf("\n-- pins + the file, editing --\n");
     Env env;
     auto jet1 = env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 0 });
     auto jet2 = env.world.entity("Jet_2").set<FlightData>({ 200.0, 6000.0, 0 });
     rpe::TypeBridge::registerTypes<FlightData>();
-    env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" });
+    env.setList("FlightData.calibrated_airspeed\n");
     env.waitFor([&] { return env.value("Jet_2", "FlightData.calibrated_airspeed") == shown(200.0); });
 
     env.w.pin(jet1.id(), "Jet_1", "FlightData", "altitude");
@@ -306,20 +485,26 @@ static void testPinsAndEditing()
     check("a hand-made pin joins its entity's group",
           env.rowsOf("Jet_1") == QStringList({ "FlightData.calibrated_airspeed", "FlightData.altitude" })
               && env.value("Jet_1", "FlightData.altitude") == shown(5000.0));
-    check("...and is not an auto-pin", !env.w.isAutoPinned(jet1.id(), "FlightData", "altitude"));
+    check("...and is not from the file", !env.w.isFromPinList(jet1.id(), "FlightData", "altitude"));
+
+    const QStringList fileMenu = widgetMenu(env.w, env.tree, pintest::row(env.tree, "calibrated_airspeed"));
+    check("a row from the file offers no Unpin", fileMenu.contains("Copy value") && !fileMenu.contains("Unpin"));
+    const QStringList pinMenu = widgetMenu(env.w, env.tree, pintest::row(env.tree, "altitude"));
+    check("a hand-made pin offers Unpin", pinMenu.contains("Unpin"));
+    check("no rule entries any more", !pinMenu.join(',').contains("auto-pin") && !pinMenu.join(',').contains("Auto-pins"));
 
     env.w.pin(jet1.id(), "Jet_1", "FlightData", "calibrated_airspeed");
     env.pump(2);
     check("pinned both ways: one row", env.rowsOf("Jet_1").size() == 2 && env.w.pins().size() == 2);
-    env.w.removeAutoPin(0);
+    env.setList("");
     env.pump(3);
-    check("without the rule the hand-made pin stays",
+    check("without the line the hand-made pin stays",
           env.rowsOf("Jet_1").contains("FlightData.calibrated_airspeed") && !env.entityGroups().contains("Jet_2"));
     env.w.clearPins();
     check("clearPins removes the hand-made pins", env.w.pins().isEmpty() && env.entityGroups().isEmpty());
 
-    // Edit an auto-pinned value through the cell's editor.
-    env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" });
+    // Edit a value from the file through the cell's editor.
+    env.setList("FlightData.calibrated_airspeed\n");
     env.waitFor([&] { return env.value("Jet_2", "FlightData.calibrated_airspeed") == shown(200.0); });
     QTreeWidgetItem* row = nullptr;
     for (int i = 0; i < env.tree->topLevelItemCount(); ++i)
@@ -329,7 +514,7 @@ static void testPinsAndEditing()
     const QModelIndex idx = pintest::index(env.tree, row);
     QStyleOptionViewItem opt;
     QWidget* ed = row ? d->createEditor(env.tree->viewport(), opt, idx) : nullptr;
-    check("an auto-pinned value opens an editor", ed != nullptr);
+    check("a value from the file opens an editor", ed != nullptr);
     if (ed)
     {
         d->setEditorData(ed, idx);
@@ -343,7 +528,7 @@ static void testPinsAndEditing()
           jet2.get<FlightData>().calibrated_airspeed == 222.0 && jet1.get<FlightData>().calibrated_airspeed == 100.0);
 }
 
-// ── 4. Side by side, filter, column split ───────────────────────────────────────
+// ── 6. Side by side, filter, column split ───────────────────────────────────────
 static void testViews()
 {
     printf("\n-- views --\n");
@@ -351,10 +536,10 @@ static void testViews()
     auto jet1 = env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 0 });
     auto jet2 = env.world.entity("Jet_2").set<FlightData>({ 200.0, 6000.0, 0 });
     rpe::TypeBridge::registerTypes<FlightData>();
-    env.w.setAutoPins({ { "FlightData", "calibrated_airspeed", "" }, { "FlightData", "altitude", "" } });
+    env.setList("FlightData.calibrated_airspeed\nFlightData.altitude\n");
     env.waitFor([&] { return env.value("Jet_2", "FlightData.altitude") == shown(6000.0); });
 
-    env.w.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
+    env.w.setViewMode(Widget::ViewMode::SideBySide);
     auto* tree = env.tree;
     check("side by side: a value column per entity",
           tree->columnCount() == 3 && tree->headerItem()->text(1) == "Jet_1" && tree->headerItem()->text(2) == "Jet_2");
@@ -366,7 +551,6 @@ static void testViews()
     jet1.get_mut<FlightData>().altitude = 5100.0;
     check("...and live", env.waitFor([&] { return pintest::rows(tree).value(1) && pintest::rows(tree)[1]->text(1) == shown(5100.0); }));
 
-    // Edit Jet_2's column.
     {
         QTreeWidgetItem* r = pintest::rows(tree)[0];
         auto* d = pintest::delegate(tree);
@@ -387,9 +571,8 @@ static void testViews()
     auto* combo = env.w.findChild<QComboBox*>("pinViewMode");
     check("the view box follows setViewMode", combo && combo->currentIndex() == 1);
     combo->setCurrentIndex(0);
-    check("...and sets it", env.w.viewMode() == rpe::PinnedPropertiesWidget::ViewMode::ByEntity && tree->columnCount() == 2);
+    check("...and sets it", env.w.viewMode() == Widget::ViewMode::ByEntity && tree->columnCount() == 2);
 
-    // Filter.
     auto* filter = env.w.findChild<QLineEdit*>("pinFilter");
     filter->setText("altitude");
     int visible = 0;
@@ -401,9 +584,13 @@ static void testViews()
     for (QTreeWidgetItem* r : pintest::rows(tree))
         visible += r->isHidden() ? 0 : 1;
     check("...an entity name shows that entity's rows", visible == 2 && tree->topLevelItem(0)->isHidden());
+    filter->setText("line");
+    visible = 0;
+    for (QTreeWidgetItem* r : pintest::rows(tree))
+        visible += r->isHidden() ? 0 : 1;
+    check("...the 'from the pin list file' note isn't matched", visible == 0);
     filter->clear();
 
-    // The Property column keeps its share as the widget resizes.
     env.w.resize(800, 400);
     QCoreApplication::processEvents();
     QCoreApplication::processEvents();
@@ -425,149 +612,125 @@ static void testViews()
     check("...never narrower than its minimum", tree->header()->sectionSize(0) >= 80);
 }
 
-// ── 5b. Where it's kept: the host's file, or one of its own ─────────────────────
+// ── 7. Kept across runs: the view, not the list ─────────────────────────────────
+static void testPersistence()
+{
+    printf("\n-- persistence --\n");
+    QTemporaryDir dir;
+    const QString list = dir.path() + "/pins.txt";
+    writeFile(list, "FlightData.altitude\n");
+    {
+        Widget a; // default group: persisted
+        a.setPinListFile(list);
+        a.setViewMode(Widget::ViewMode::SideBySide);
+    } // destroyed = the app closing
+    {
+        QSettings s;
+        check("the view is saved under rpe/PinnedProperties", s.value("rpe/PinnedProperties/viewMode").toString() == "sideBySide");
+        check("...the lines are not (the file is the list)", !s.contains("rpe/PinnedProperties/autoPins/size")
+                                                                  && !s.contains("rpe/PinnedProperties/autoPinsSaved"));
+        check("...and nothing else", s.childGroups() == QStringList({ "rpe" }) && s.childKeys().isEmpty());
+    }
+    {
+        Widget b; // the app started again
+        check("the view comes back", b.viewMode() == Widget::ViewMode::SideBySide);
+        check("the file is the host's to give", b.pinListFile().isEmpty() && b.pinListEntries().isEmpty());
+    }
+    check("the file was not written", readFile(list) == "FlightData.altitude\n");
+    QSettings().remove("rpe");
+    {
+        Widget f;
+        f.setSettingsGroup(QString());
+        f.setViewMode(Widget::ViewMode::SideBySide);
+    }
+    {
+        Widget g;
+        check("setSettingsGroup(\"\") keeps nothing", g.viewMode() == Widget::ViewMode::ByEntity);
+        g.setSettingsGroup("myApp/watch");
+        g.setViewMode(Widget::ViewMode::SideBySide);
+    }
+    {
+        Widget h;
+        h.setSettingsGroup("myApp/watch");
+        check("a group of the host's choosing",
+              h.viewMode() == Widget::ViewMode::SideBySide && QSettings().contains("myApp/watch/viewMode"));
+    }
+    QSettings().remove("myApp");
+    QSettings().remove("rpe");
+
+    {
+        Widget a;
+        a.setSettingsGroup(QString());
+        a.setViewMode(Widget::ViewMode::SideBySide);
+        const QByteArray state = a.saveState();
+        Widget b;
+        b.setSettingsGroup(QString());
+        check("saveState / restoreState", b.restoreState(state) && b.viewMode() == Widget::ViewMode::SideBySide);
+        check("restoreState refuses garbage", !b.restoreState("not json"));
+    }
+}
+
+// ── 7b. Where it's kept: the host's file, or one of its own ─────────────────────
 static void testSettingsStores(const QString& scratch)
 {
     printf("\n-- settings stores --\n");
-    const QVector<Rule> rules { { "FlightData", "altitude", "" }, { "FlightData", "mach", "Jet*" } };
-
-    // The host keeps its own state in an INI file: the widget can live in it too.
     const QString hostIni = scratch + "/host.ini";
     {
         QSettings host(hostIni, QSettings::IniFormat);
         host.setValue("MainWindow/state", "host-bytes");
     }
     {
-        rpe::PinnedPropertiesWidget a;
+        Widget a;
         a.setSettingsFile(hostIni);
         check("settingsLocation() is the host's file", a.settingsLocation() == hostIni);
-        a.setAutoPins(rules);
+        a.setViewMode(Widget::ViewMode::SideBySide);
     }
     {
         QSettings host(hostIni, QSettings::IniFormat);
-        check("rules written into the host's file, under rpe/PinnedProperties",
-              host.value("rpe/PinnedProperties/autoPins/size").toInt() == 2);
+        check("written into the host's file, under rpe/PinnedProperties",
+              host.value("rpe/PinnedProperties/viewMode").toString() == "sideBySide");
         check("...the host's own keys untouched", host.value("MainWindow/state").toString() == "host-bytes");
-        check("...and not into the default store", !QSettings().contains("rpe/PinnedProperties/autoPinsSaved"));
+        check("...and not into the default store", !QSettings().contains("rpe/PinnedProperties/viewMode"));
     }
     {
-        rpe::PinnedPropertiesWidget b;
-        check("not given the file: not loaded from it", b.autoPins().isEmpty());
+        Widget b;
+        check("not given the file: not loaded from it", b.viewMode() == Widget::ViewMode::ByEntity);
         b.setSettingsFile(hostIni);
-        check("given the file: the rules come back", b.autoPins() == rules);
+        check("given the file: the view comes back", b.viewMode() == Widget::ViewMode::SideBySide);
     }
 
-    // No organization name: the default QSettings can't keep anything (on Windows
-    // nothing at all is written) — the widget uses an INI file of its own.
     const QString org = QCoreApplication::organizationName();
     QCoreApplication::setOrganizationName(QString());
     QString location;
     {
-        rpe::PinnedPropertiesWidget c;
+        Widget c;
         location = c.settingsLocation();
-        check("no organization name: an INI file of its own",
-              location.endsWith("/rpe-pinned-properties.ini") && location.startsWith(scratch));
-        check("...nothing there yet", c.autoPins().isEmpty());
-        c.setAutoPins(rules);
-        c.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
+        const QString expected =
+            QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("rpe-pinned-properties.ini");
+#ifdef Q_OS_WIN
+        const bool scratchPlace = true; // test mode: never the application's real folder
+#else
+        const bool scratchPlace = location.startsWith(scratch);
+#endif
+        check("no organization name: an INI file of its own", location == expected && scratchPlace);
+        c.setViewMode(Widget::ViewMode::SideBySide);
     }
     check("...the file was written", QFile::exists(location));
     {
-        rpe::PinnedPropertiesWidget d;
-        check("...and read back next run", d.autoPins() == rules
-                                                && d.viewMode() == rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
-        // The store is fixed per load: names set later don't split load and save.
+        Widget d;
+        check("...and read back next run", d.viewMode() == Widget::ViewMode::SideBySide);
         QCoreApplication::setOrganizationName(org);
-        d.setAutoPins({ rules[0] });
-        check("...saves stay in the store it loaded from",
-              QSettings(location, QSettings::IniFormat).value("rpe/PinnedProperties/autoPins/size").toInt() == 1
-                  && !QSettings().contains("rpe/PinnedProperties/autoPinsSaved"));
+        d.setViewMode(Widget::ViewMode::ByEntity);
     }
+    check("...saves stay in the store it loaded from",
+          QSettings(location, QSettings::IniFormat).value("rpe/PinnedProperties/viewMode").toString() == "byEntity"
+              && !QSettings().contains("rpe/PinnedProperties/viewMode"));
     QCoreApplication::setOrganizationName(org);
     QFile::remove(location);
     QSettings().remove("rpe");
 }
 
-// ── 5. Kept across runs ─────────────────────────────────────────────────────────
-static void testPersistence()
-{
-    printf("\n-- persistence --\n");
-    const QVector<Rule> rules { { "FlightData", "calibrated_airspeed", "" }, { "ExtU_HURJET_*_T", "dFlaperonR_deg", "Jet*" } };
-    {
-        rpe::PinnedPropertiesWidget a; // default group: persisted
-        check("nothing saved yet: no rules", a.autoPins().isEmpty());
-        a.setAutoPins(rules);
-        a.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
-    } // destroyed = the app closing
-    {
-        QSettings s;
-        check("saved in the app's own settings, under rpe/PinnedProperties",
-              s.value("rpe/PinnedProperties/autoPins/size").toInt() == 2
-                  && s.value("rpe/PinnedProperties/autoPins/2/entity").toString() == "Jet*"
-                  && s.value("rpe/PinnedProperties/viewMode").toString() == "sideBySide");
-        QStringList top = s.childGroups();
-        check("...and nowhere else", top == QStringList({ "rpe" }) && s.childKeys().isEmpty());
-    }
-    {
-        rpe::PinnedPropertiesWidget b; // the app started again
-        check("the rules come back", b.autoPins() == rules);
-        check("...and the view", b.viewMode() == rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
-        b.setDefaultAutoPins({ { "Other", "x", "" } });
-        check("saved rules win over defaults", b.autoPins() == rules);
-        b.setAutoPins({});
-    }
-    {
-        rpe::PinnedPropertiesWidget c;
-        check("an emptied list stays empty (not the defaults)", (c.setDefaultAutoPins({ { "Other", "x", "" } }), c.autoPins().isEmpty()));
-    }
-    QSettings().remove("rpe");
-    {
-        rpe::PinnedPropertiesWidget d;
-        d.setDefaultAutoPins({ { "Other", "x", "" } });
-        check("nothing saved: the defaults apply", d.autoPins() == QVector<Rule>({ { "Other", "x", "" } }));
-    }
-    {
-        rpe::PinnedPropertiesWidget e;
-        check("...but aren't saved (a later default list still applies)", e.autoPins().isEmpty());
-    }
-    {
-        rpe::PinnedPropertiesWidget f;
-        f.setSettingsGroup(QString());
-        f.setAutoPins(rules);
-    }
-    {
-        rpe::PinnedPropertiesWidget g;
-        check("setSettingsGroup(\"\") keeps nothing", g.autoPins().isEmpty());
-        g.setSettingsGroup("myApp/watch");
-        g.setAutoPins(rules);
-    }
-    {
-        rpe::PinnedPropertiesWidget h;
-        h.setSettingsGroup("myApp/watch");
-        check("a group of the host's choosing", h.autoPins() == rules && QSettings().contains("myApp/watch/autoPinsSaved"));
-    }
-    QSettings().remove("myApp");
-
-    // State as bytes, JSON export / import.
-    {
-        rpe::PinnedPropertiesWidget a;
-        a.setSettingsGroup(QString());
-        a.setAutoPins(rules);
-        a.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
-        const QByteArray state = a.saveState();
-        rpe::PinnedPropertiesWidget b;
-        b.setSettingsGroup(QString());
-        check("saveState / restoreState", b.restoreState(state) && b.autoPins() == rules
-                                              && b.viewMode() == rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
-        check("restoreState refuses garbage", !b.restoreState("not json"));
-    }
-    bool ok = false;
-    check("JSON round trip", rpe::PinnedPropertiesWidget::autoPinsFromJson(rpe::PinnedPropertiesWidget::autoPinsToJson(rules), &ok) == rules && ok);
-    rpe::PinnedPropertiesWidget::autoPinsFromJson("{\"x\": 1}", &ok);
-    check("...not an auto-pin list → ok = false", !ok);
-}
-
-// ── 6. From the property grid ───────────────────────────────────────────────────
+// ── 8. From the property grid ───────────────────────────────────────────────────
 static void testGridMenu()
 {
     printf("\n-- grid menu --\n");
@@ -575,12 +738,16 @@ static void testGridMenu()
     rpe::TypeBridge::registerTypes<FlightData>();
     auto jet1 = world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 0 });
     world.entity("Jet_2").set<FlightData>({ 200.0, 6000.0, 0 });
+    QTemporaryDir dir;
+    const QString list = dir.path() + "/pins.txt";
+    writeFile(list, "FlightData.calibrated_airspeed\n");
 
     rpe::EcsMirror mirror;
     mirror.attach(&world);
     rpe::EntityComponentBrowser browser;
-    rpe::PinnedPropertiesWidget pins;
+    Widget pins;
     pins.setSettingsGroup(QString());
+    pins.setPinListFile(list);
     browser.setMirror(&mirror);
     browser.setPinnedPropertiesWidget(&pins);
     browser.resize(800, 700);
@@ -598,7 +765,9 @@ static void testGridMenu()
     auto* comps = browser.componentList()->findChild<QListWidget*>();
     if (comps && comps->count())
         comps->setCurrentRow(0);
-    pump(20);
+    pump(40);
+    QThread::msleep(300);
+    pump(5);
 
     auto* ed = browser.propertyEditor();
     auto* view = ed->view();
@@ -616,7 +785,6 @@ static void testGridMenu()
         walk({});
         return found;
     };
-    // Open the row's menu, note its entries and trigger `choose` (if given).
     const auto menuFor = [&](const QString& path, const QString& choose) {
         QStringList labels;
         const QModelIndex idx = indexOf(path);
@@ -639,25 +807,24 @@ static void testGridMenu()
         return labels;
     };
 
-    const QStringList first = menuFor("altitude", "Pin on every entity (auto-pin)");
-    check("the grid offers Pin and Pin on every entity",
-          first.contains("Pin to watch list") && first.contains("Pin on every entity (auto-pin)"));
-    check("...which adds a rule for that field", pins.autoPins() == QVector<Rule>({ { "FlightData", "altitude", "" } }));
-    pump(40);
-    QThread::msleep(300);
+    check("both entities watched from the file", pintest::rows(pins.findChild<QTreeWidget*>()).size() == 2);
+    const QStringList inFile = menuFor("calibrated_airspeed", QString());
+    check("a field from the file: no pin, unpin or rule entries in the grid",
+          !inFile.isEmpty() && !inFile.contains("Pin to watch list") && !inFile.contains("Unpin from watch list")
+              && !inFile.join(',').contains("auto-pin"));
+    const QStringList first = menuFor("altitude", "Pin to watch list");
+    check("another field: Pin, and no 'Pin on every entity'",
+          first.contains("Pin to watch list") && !first.contains("Pin on every entity (auto-pin)"));
     pump(5);
-    check("...watched on both entities", pintest::rows(pins.findChild<QTreeWidget*>()).size() == 2);
-    const QStringList second = menuFor("altitude", "Remove auto-pin (every entity)");
-    check("an auto-pinned row offers Remove auto-pin instead",
-          second.contains("Remove auto-pin (every entity)") && !second.contains("Pin to watch list")
-              && !second.contains("Pin on every entity (auto-pin)"));
-    check("...which removes the rule", pins.autoPins().isEmpty());
+    check("...which pins it on this entity", pins.pins().size() == 1 && pins.isPinned(jet1.id(), "FlightData", "altitude"));
+    const QStringList second = menuFor("altitude", "Unpin from watch list");
+    check("...and then offers Unpin", second.contains("Unpin from watch list"));
     pump(5);
-    check("...and the rows", pintest::rows(pins.findChild<QTreeWidget*>()).isEmpty());
+    check("...which unpins it", pins.pins().isEmpty());
     mirror.detach();
 }
 
-// ── 7. Many entities ────────────────────────────────────────────────────────────
+// ── 9. Many entities ────────────────────────────────────────────────────────────
 static void testMany()
 {
     printf("\n-- many entities --\n");
@@ -665,14 +832,14 @@ static void testMany()
     rpe::TypeBridge::registerTypes<FlightData>();
     for (int i = 0; i < 300; ++i)
         env.world.entity().set<FlightData>({ double(i), 0, 0 });
-    env.w.addAutoPin({ "FlightData", "calibrated_airspeed", "" });
+    env.setList("FlightData.calibrated_airspeed\n");
     check("300 entities → 300 rows", env.waitFor([&] { return pintest::rows(env.tree).size() == 300; }, 4000));
     QElapsedTimer t;
     t.start();
     for (int i = 0; i < 60; ++i)
         env.world.progress(0.016f);
     const double ms = t.nsecsElapsed() / 1e6 / 60;
-    printf("   (%.3f ms per frame with 300 auto-pinned rows)\n", ms);
+    printf("   (%.3f ms per frame with 300 watched rows)\n", ms);
     check("a frame stays cheap", ms < 20.0);
 }
 
@@ -686,11 +853,18 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("rpe-test");
     QCoreApplication::setApplicationName("auto_pin_test");
     QSettings().clear();
-    // The widget's own INI (no organization name) goes under the config folder.
+    // The widget's own INI (no organization name) goes under the config folder:
+    // the scratch folder on Linux, Qt's test folder on Windows (where the config
+    // folder can't be moved by an environment variable).
     qputenv("XDG_CONFIG_HOME", dir.path().toLocal8Bit());
+#ifdef Q_OS_WIN
+    QStandardPaths::setTestModeEnabled(true);
+#endif
 
-    testMatching();
+    testParser();
     testRules();
+    testNotFound();
+    testLiveReload();
     testLifecycle();
     testPinsAndEditing();
     testViews();

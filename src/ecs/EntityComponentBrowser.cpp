@@ -1169,8 +1169,6 @@ namespace rpe
             _pinWidget->disconnect(this);
             disconnect(_propertyEditor, &PropertyEditor::pinRequested, this, nullptr);
             disconnect(_propertyEditor, &PropertyEditor::unpinRequested, this, nullptr);
-            disconnect(_propertyEditor, &PropertyEditor::autoPinRequested, this, nullptr);
-            disconnect(_propertyEditor, &PropertyEditor::autoUnpinRequested, this, nullptr);
         }
         _pinWidget = w;
         if (w)
@@ -1209,41 +1207,12 @@ namespace rpe
                     _pinWidget->unpin(_mirrorEntity, comp, rel);
                 }
             });
-            connect(_propertyEditor, &PropertyEditor::autoPinRequested, this, [this](const QString& path) {
-                QString comp, rel;
-                if (!PropertyModel::splitGroupPath(path, &comp, &rel))
-                {
-                    comp = _mirrorComponent;
-                }
-                if (!_pinWidget || comp.isEmpty())
-                {
-                    return;
-                }
-                // A pair has no component name a rule could match: pin it here only.
-                if (_pairRawId.value(comp, 0) != 0)
-                {
-                    if (_mirrorEntity != 0)
-                    {
-                        _pinWidget->pin(_mirrorEntity, _entityList->currentLabel(), comp, rel, _pairRawId.value(comp, 0));
-                    }
-                    return;
-                }
-                _pinWidget->addAutoPin({ comp, rel, QString() });
-            });
-            connect(_propertyEditor, &PropertyEditor::autoUnpinRequested, this, [this](const QString& path) {
-                QString comp, rel;
-                if (!PropertyModel::splitGroupPath(path, &comp, &rel))
-                {
-                    comp = _mirrorComponent;
-                }
-                if (_pinWidget && _mirrorEntity != 0)
-                {
-                    _pinWidget->removeAutoPinFor(_mirrorEntity, comp, rel);
-                }
-            });
             connect(w, &PinnedPropertiesWidget::pinsChanged, this, &EntityComponentBrowser::_refreshPinnedTint);
         }
         _propertyEditor->setPinningEnabled(_channel && _pinWidget);
+        // "On every entity" is the pin list file's job now (edited outside the app),
+        // so the grid offers no rule entries; its rows show as pinned there.
+        _propertyEditor->setAutoPinningEnabled(false);
         _refreshPinnedTint();
     }
 
@@ -1263,7 +1232,7 @@ namespace rpe
             QSet<QString> autoPinned;
             for (const QString& key : _groupKeys)
             {
-                for (const QString& p : _pinWidget->autoPinnedPaths(_mirrorEntity, key))
+                for (const QString& p : _pinWidget->pinListPaths(_mirrorEntity, key))
                 {
                     autoPinned.insert(PropertyModel::groupPath(key, p));
                 }
@@ -1273,7 +1242,7 @@ namespace rpe
         }
         const bool on = _pinWidget && _channel;
         _propertyEditor->setPinnedPaths(on ? _pinWidget->pinnedPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
-        _propertyEditor->setAutoPinnedPaths(on ? _pinWidget->autoPinnedPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
+        _propertyEditor->setAutoPinnedPaths(on ? _pinWidget->pinListPaths(_mirrorEntity, _mirrorComponent) : QSet<QString>());
     }
 
     void EntityComponentBrowser::_pushInterest()

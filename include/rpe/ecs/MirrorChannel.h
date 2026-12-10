@@ -229,7 +229,8 @@ namespace rpe
         {
             // Component name, '*' and '?' allowed. Matched against the full scoped
             // path ("game.FlightData") and the leaf name ("FlightData"), so
-            // "ExtU_HURJET_*_T" survives a model version in the type name.
+            // "ExtU_ModelA_*_T" survives a model version in the type name. The
+            // PinnedPropertiesWidget makes these from its pin list file.
             QString component;
             QString field;  // property dot-path inside the component ("pos.x")
             QString entity; // entity-name pattern ('*', '?'); empty = every entity
