@@ -16,8 +16,10 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -34,6 +36,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
@@ -1590,8 +1593,66 @@ namespace rpe
         _settingsGroup = group;
         if (!group.isEmpty())
         {
+            _resolveSettingsStore();
             _loadSettings();
         }
+    }
+
+    void PinnedPropertiesWidget::setSettingsFile(const QString& path, QSettings::Format format)
+    {
+        _settingsFile = path;
+        _settingsFormat = format;
+        if (!_settingsGroup.isEmpty())
+        {
+            _resolveSettingsStore();
+            _loadSettings();
+        }
+    }
+
+    void PinnedPropertiesWidget::_resolveSettingsStore()
+    {
+        // Decided once per load, so a load and the saves after it use the same
+        // store even if the application names change in between.
+        _saveWarned = false;
+        if (!_settingsFile.isEmpty())
+        {
+            _resolvedFile = _settingsFile;
+            return;
+        }
+        if (!QCoreApplication::organizationName().isEmpty())
+        {
+            _resolvedFile.clear(); // the application's default QSettings
+            return;
+        }
+        // Without an organization name the default QSettings can't keep anything
+        // (Windows: no registry key at all; elsewhere it reports AccessError). Use
+        // an INI file of our own in the user's config folder instead.
+        QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        if (dir.isEmpty())
+        {
+            dir = QCoreApplication::applicationDirPath();
+        }
+        // (QSettings creates the folder on the first save — nothing is made here.)
+        _resolvedFile = QDir(dir).filePath(QStringLiteral("rpe-pinned-properties.ini"));
+    }
+
+    std::unique_ptr<QSettings> PinnedPropertiesWidget::_openSettings() const
+    {
+        if (_resolvedFile.isEmpty())
+        {
+            return std::make_unique<QSettings>();
+        }
+        const QSettings::Format format = _resolvedFile == _settingsFile ? _settingsFormat : QSettings::IniFormat;
+        return std::make_unique<QSettings>(_resolvedFile, format);
+    }
+
+    QString PinnedPropertiesWidget::settingsLocation() const
+    {
+        if (_settingsGroup.isEmpty())
+        {
+            return QString();
+        }
+        return _openSettings()->fileName();
     }
 
     void PinnedPropertiesWidget::_scheduleSave()
@@ -1653,7 +1714,8 @@ namespace rpe
         {
             return;
         }
-        QSettings s;
+        const std::unique_ptr<QSettings> store = _openSettings();
+        QSettings& s = *store;
         s.beginGroup(_settingsGroup);
         _split[0] = std::clamp(s.value(QStringLiteral("propertyColumn"), _split[0]).toDouble(), 0.1, 0.9);
         _split[1] = std::clamp(s.value(QStringLiteral("propertyColumnSideBySide"), _split[1]).toDouble(), 0.1, 0.9);
@@ -1696,7 +1758,8 @@ namespace rpe
         {
             return;
         }
-        QSettings s;
+        const std::unique_ptr<QSettings> store = _openSettings();
+        QSettings& s = *store;
         s.beginGroup(_settingsGroup);
         s.setValue(QStringLiteral("viewMode"), viewModeName(_mode));
         s.setValue(QStringLiteral("propertyColumn"), _split[0]);
@@ -1716,6 +1779,13 @@ namespace rpe
             s.endArray();
         }
         s.endGroup();
+        s.sync();
+        if (s.status() != QSettings::NoError && !_saveWarned)
+        {
+            _saveWarned = true;
+            qWarning("PinnedPropertiesWidget: could not save the auto-pins to %s (QSettings status %d)",
+                     qPrintable(s.fileName()), static_cast<int>(s.status()));
+        }
     }
 
 } // namespace rpe

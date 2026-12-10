@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QListWidget>
@@ -424,6 +425,69 @@ static void testViews()
     check("...never narrower than its minimum", tree->header()->sectionSize(0) >= 80);
 }
 
+// ── 5b. Where it's kept: the host's file, or one of its own ─────────────────────
+static void testSettingsStores(const QString& scratch)
+{
+    printf("\n-- settings stores --\n");
+    const QVector<Rule> rules { { "FlightData", "altitude", "" }, { "FlightData", "mach", "Jet*" } };
+
+    // The host keeps its own state in an INI file: the widget can live in it too.
+    const QString hostIni = scratch + "/host.ini";
+    {
+        QSettings host(hostIni, QSettings::IniFormat);
+        host.setValue("MainWindow/state", "host-bytes");
+    }
+    {
+        rpe::PinnedPropertiesWidget a;
+        a.setSettingsFile(hostIni);
+        check("settingsLocation() is the host's file", a.settingsLocation() == hostIni);
+        a.setAutoPins(rules);
+    }
+    {
+        QSettings host(hostIni, QSettings::IniFormat);
+        check("rules written into the host's file, under rpe/PinnedProperties",
+              host.value("rpe/PinnedProperties/autoPins/size").toInt() == 2);
+        check("...the host's own keys untouched", host.value("MainWindow/state").toString() == "host-bytes");
+        check("...and not into the default store", !QSettings().contains("rpe/PinnedProperties/autoPinsSaved"));
+    }
+    {
+        rpe::PinnedPropertiesWidget b;
+        check("not given the file: not loaded from it", b.autoPins().isEmpty());
+        b.setSettingsFile(hostIni);
+        check("given the file: the rules come back", b.autoPins() == rules);
+    }
+
+    // No organization name: the default QSettings can't keep anything (on Windows
+    // nothing at all is written) — the widget uses an INI file of its own.
+    const QString org = QCoreApplication::organizationName();
+    QCoreApplication::setOrganizationName(QString());
+    QString location;
+    {
+        rpe::PinnedPropertiesWidget c;
+        location = c.settingsLocation();
+        check("no organization name: an INI file of its own",
+              location.endsWith("/rpe-pinned-properties.ini") && location.startsWith(scratch));
+        check("...nothing there yet", c.autoPins().isEmpty());
+        c.setAutoPins(rules);
+        c.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
+    }
+    check("...the file was written", QFile::exists(location));
+    {
+        rpe::PinnedPropertiesWidget d;
+        check("...and read back next run", d.autoPins() == rules
+                                                && d.viewMode() == rpe::PinnedPropertiesWidget::ViewMode::SideBySide);
+        // The store is fixed per load: names set later don't split load and save.
+        QCoreApplication::setOrganizationName(org);
+        d.setAutoPins({ rules[0] });
+        check("...saves stay in the store it loaded from",
+              QSettings(location, QSettings::IniFormat).value("rpe/PinnedProperties/autoPins/size").toInt() == 1
+                  && !QSettings().contains("rpe/PinnedProperties/autoPinsSaved"));
+    }
+    QCoreApplication::setOrganizationName(org);
+    QFile::remove(location);
+    QSettings().remove("rpe");
+}
+
 // ── 5. Kept across runs ─────────────────────────────────────────────────────────
 static void testPersistence()
 {
@@ -622,6 +686,8 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("rpe-test");
     QCoreApplication::setApplicationName("auto_pin_test");
     QSettings().clear();
+    // The widget's own INI (no organization name) goes under the config folder.
+    qputenv("XDG_CONFIG_HOME", dir.path().toLocal8Bit());
 
     testMatching();
     testRules();
@@ -629,6 +695,7 @@ int main(int argc, char** argv)
     testPinsAndEditing();
     testViews();
     testPersistence();
+    testSettingsStores(dir.path());
     testGridMenu();
     testMany();
 

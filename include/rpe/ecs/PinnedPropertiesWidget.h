@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QPair>
 #include <QSet>
+#include <QSettings>
 #include <QWidget>
 
 #include <memory>
@@ -46,11 +47,17 @@ namespace rpe
     //  value column per entity). Pinning is NOT a local edit: pinned values keep
     //  following the simulation.
     //
-    //  Persistence: the auto-pin rules, the view and the column split are saved to
-    //  the application's QSettings (default-constructed — the same store a host's
-    //  own QSettings use) under settingsGroup(), "rpe/PinnedProperties" by default,
-    //  and loaded when the widget is created. Nothing to wire. setSettingsGroup("")
-    //  turns it off; saveState()/restoreState() give the same state as bytes.
+    //  Persistence: the auto-pin rules, the view and the column split are saved
+    //  under settingsGroup(), "rpe/PinnedProperties" by default, and loaded when
+    //  the widget is created. Nothing to wire. Where:
+    //    - setSettingsFile(path) given: that file (e.g. the host's own INI);
+    //    - else, QCoreApplication::organizationName() set: the application's
+    //      default QSettings (the registry on Windows);
+    //    - else (default QSettings can't store anything — on Windows nothing is
+    //      written without an organization name): an INI file of its own in the
+    //      user's app config folder (QStandardPaths::AppConfigLocation).
+    //  settingsLocation() tells which. setSettingsGroup("") turns it off;
+    //  saveState()/restoreState() give the same state as bytes.
     //
     //  Live values flow through the EcsMirror channel, so they require mirror
     //  mode; edits are queued to the simulation thread the same way the property
@@ -124,6 +131,17 @@ namespace rpe
         {
             return _settingsGroup;
         }
+        // Keep the state in this settings file instead (e.g. the host app's own INI;
+        // the group is kept apart from the host's keys). Loads from it. "" = back
+        // to the automatic choice (see the class comment).
+        void setSettingsFile(const QString& path, QSettings::Format format = QSettings::IniFormat);
+        QString settingsFile() const
+        {
+            return _settingsFile;
+        }
+        // Where the state is actually kept: a file path, or the default store's
+        // location (a registry path on Windows). Empty when not persisting.
+        QString settingsLocation() const;
         // The same state as bytes (JSON), for hosts that keep it themselves.
         QByteArray saveState() const;
         bool restoreState(const QByteArray& state);
@@ -182,6 +200,8 @@ namespace rpe
         const Row* _rowAt(QTreeWidgetItem* item, int column) const;
         void _loadSettings();
         void _saveSettings() const;
+        void _resolveSettingsStore();
+        std::unique_ptr<QSettings> _openSettings() const;
         void _scheduleSave();
         bool _applyState(const QByteArray& state, bool includeRules);
         static QString _key(const MirrorChannel::PinKey& k);
@@ -217,6 +237,10 @@ namespace rpe
         double _split[2] = { 0.55, 0.40 }; // Property column share, per view
         bool _settingColumns = false;
         QString _settingsGroup;
+        QString _settingsFile;                                // host-given file ("" = automatic)
+        QSettings::Format _settingsFormat = QSettings::IniFormat;
+        QString _resolvedFile;                                // the file in use ("" = default QSettings)
+        mutable bool _saveWarned = false;
 
         bool _updating = false; // guards programmatic tree updates
         bool _viewDirty = false; // a rebuild waits for the open editor to close
