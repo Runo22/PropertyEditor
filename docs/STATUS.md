@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-10._ Read this first when picking the work up in a new
+_Last updated: 2026-12-10 (pin list plan added)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -49,6 +49,18 @@ session.
   - The generated code calls `reflect::flecs_member()` because 4.2 swapped the
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
+
+## Next: pin list redesign (agreed, not started)
+
+Full plan and decisions: **[pin-list-plan.md](pin-list-plan.md)**. In short:
+- a plain-text, technician-editable pin list file whose order is the display
+  order, with `[Group]` headers and live reload;
+- version-tolerant component matching that handles letters changing too;
+- session pins that follow a replacement entity after a plugin swap;
+- a menu cleanup; JSON and the rule dialog go away.
+
+The user prefers to continue this on their **Windows** machine, with Claude Code
+running there.
 
 ## Open / waiting on the user
 
