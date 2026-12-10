@@ -1168,15 +1168,15 @@ namespace
                 {
                     if (f.flecsMeta && !f.memberExpr.empty() && f.stdUse == "shared")
                         o << "                if (::reflect::flecs_use_std<" << f.stdType << ">(w))\n"
-                          << "                    c.member(" << cppString(f.name) << ", " << f.memberExpr << ");\n"
+                          << "                    ::reflect::flecs_member(c, " << cppString(f.name) << ", " << f.memberExpr << ");\n"
                           << "                else\n"
                           << "                    ::reflect::detail::missingStdType(" << cppString(f.stdType) << ", "
                           << cppString(r.scope.qualified + "::" + f.name) << ");\n";
                     else if (f.flecsMeta && !f.memberExpr.empty() && f.stdUse == "owned")
                         o << "                if (::reflect::flecs_ensure_vector<" << f.stdElem << ">(w))\n"
-                          << "                    c.member(" << cppString(f.name) << ", " << f.memberExpr << ");\n";
+                          << "                    ::reflect::flecs_member(c, " << cppString(f.name) << ", " << f.memberExpr << ");\n";
                     else if (f.flecsMeta && !f.memberExpr.empty())
-                        o << "                c.member(" << cppString(f.name) << ", " << f.memberExpr << ");\n";
+                        o << "                ::reflect::flecs_member(c, " << cppString(f.name) << ", " << f.memberExpr << ");\n";
                     else if (!f.getterExpr.empty())
                         o << "                // skipped " << f.name << ": an accessor, not a data member\n";
                     else

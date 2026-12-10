@@ -259,6 +259,24 @@ namespace reflect
 #endif
     }
 
+#ifdef FLECS_META
+    // Describe one data member of T to flecs. flecs 4.2 swapped the pointer-to-
+    // member overload (4.1: member(name, &T::m), 4.2: member(&T::m, name)), so this
+    // goes through member(type id, name, count, offset), which both have. The
+    // offset is taken on uninitialised storage, not on a null pointer.
+    template <class T, class M, class C>
+    void flecs_member(flecs::component<T>& c, const char* name, M C::*ptr)
+    {
+        static_assert(std::is_base_of<C, T>::value, "a member of T or of one of its bases");
+        using Real = typename std::remove_extent<M>::type;
+        alignas(T) unsigned char storage[sizeof(T)];
+        T* obj = reinterpret_cast<T*>(storage);
+        const auto offset = static_cast<size_t>(reinterpret_cast<const unsigned char*>(&(obj->*ptr)) - storage);
+        c.member(flecs::_::type<Real>::id(c.world().c_ptr()), name,
+                 static_cast<int32_t>(std::extent<M>::value), offset);
+    }
+#endif
+
     // Strip T from every entity and delete the component. Afterwards no flecs data
     // or hook (ctor/dtor/move — code inside this module) refers to T any more.
     // World must not be in progress()/deferred when this runs.

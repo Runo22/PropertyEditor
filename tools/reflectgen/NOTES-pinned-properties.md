@@ -1,8 +1,7 @@
 # reflectgen — follow-ups for Pinned Properties
 
-Notes for later, from the Pinned Properties rework on
-`claude/focused-maxwell-79oa1e`
-(auto-pins, views, persistence). Nothing here is implemented yet.
+Notes for later, from the Pinned Properties rework (auto-pins, views,
+persistence; now on `master`). Items 1–2 are not implemented yet.
 
 ## 1. Default auto-pins from annotations
 
@@ -46,11 +45,11 @@ PROP(label = "Right flaperon", unit = "deg") double dFlaperonR_deg;
   the label and the raw name, and the tooltip should keep the raw path.
 - Not wanted right now — only once reflection provides it.
 
-## 3. flecs 4.2 check
+## 3. flecs 4.2 — done
 
-The rework branch builds against flecs 4.2.0 (and still 4.1.5). `Runtime.h` uses
-`ecs_cpp_get_symbol_name`, `ecs_lookup_symbol` and `flecs::opaque`; their
-declarations are unchanged in 4.2.0 (`addons/flecs_cpp.h`), but this branch
-hasn't been built against 4.2.0 yet — rebuild + run the reflectgen tests there
-when merging (note the 4.2 module/system re-registration fixes in `EcsMirror`
-on that branch).
+Merged `master` (flecs 4.2.0) into this branch. flecs 4.2 swapped the
+pointer-to-member `member()` overload (`member(name, &T::m)` →
+`member(&T::m, name)`), which broke the generated meta code; generated code now
+calls `::reflect::flecs_member(c, name, &T::m)` (Runtime.h), which uses the
+`member(type id, name, count, offset)` overload both versions have. The
+reflectgen tests pass on flecs 4.2.0 and 4.1.5.
