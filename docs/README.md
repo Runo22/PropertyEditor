@@ -12,6 +12,7 @@
 | …whose world runs on its own simulation thread | [threading-mirror.md](threading-mirror.md) |
 | watch properties of many entities at once | [pinned-properties.md](pinned-properties.md) |
 | find out why something doesn't show, bind or edit | [health-checks.md](health-checks.md) |
+| send rpe's messages to my own logger (spdlog, …) | [logging.md](logging.md) |
 | avoid the known traps | [pitfalls.md](pitfalls.md) |
 
 ## All documents
@@ -28,6 +29,7 @@
 | [pin-list-plan.md](pin-list-plan.md) | The plan the pin list file redesign followed (implemented) |
 | [../tools/toml2pins/README.md](../tools/toml2pins/README.md) | Converting a TOML filter file to a pin list file (Turkish) |
 | [STATUS.md](STATUS.md) | Development status / handoff: branches, done, open items, how to build and test |
+| [logging.md](logging.md) | `rpe::setLogHandler`: levels (spdlog's numbers), categories, every message rpe logs and when, threads, plugins |
 | [health-checks.md](health-checks.md) | On-demand diagnostics: every check, its severity and fix; `explainResolve`; recipes |
 | [pitfalls.md](pitfalls.md) | Symptom → cause table, threading, names, plugins & builds, prefabs, editing semantics, performance, limits by design |
 

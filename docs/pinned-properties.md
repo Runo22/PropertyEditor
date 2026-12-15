@@ -85,6 +85,10 @@ A footer under the list reads **"N lines not found"** when lines show nothing
 line that can't be read); its tooltip lists the line numbers, text and, for a
 malformed line, what's wrong. It reads **"Pin list file not found"** when the
 file can't be read, and "N session pins waiting for their entity" (see below).
+The same problems go to the log (`rpe.pinlist`, see [logging](logging.md)):
+an unreadable file and malformed lines as warnings, once each time they
+change; lines that show nothing only at debug level. `pinListFileOk()` tells
+whether the file can be read.
 
 ## The pin list file
 

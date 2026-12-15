@@ -1,3 +1,4 @@
+#include "rpe/core/Log.h"
 #include "rpe/ecs/EcsMirror.h"
 
 #include "rpe/core/NamedElement.h"
@@ -739,7 +740,7 @@ namespace rpe
                 }
                 else
                 {
-                    qWarning("rpe: pair not added: %s", qPrintable(why));
+                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "pair not added: %s", qPrintable(why));
                 }
                 continue;
             }
@@ -966,7 +967,7 @@ namespace rpe
                         _warnedRequired = required;
                         if (m.ambiguous())
                         {
-                            qWarning("rpe: required component \"%s\" matches %d components (%s) — using \"%s\". "
+                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" matches %d components (%s) — using \"%s\". "
                                      "Give the full path to choose.",
                                      qPrintable(required), static_cast<int>(m.candidates.size()),
                                      qPrintable(m.candidates.join(QStringLiteral(", "))),
@@ -974,7 +975,7 @@ namespace rpe
                         }
                         else
                         {
-                            qWarning("rpe: required component \"%s\" not found in the world — the entity list "
+                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" not found in the world — the entity list "
                                      "stays empty until it is registered.%s",
                                      qPrintable(required),
                                      required.contains(QLatin1Char('.')) || required.contains(QStringLiteral("::"))
@@ -1245,7 +1246,7 @@ namespace rpe
                     // as "grouping is broken" rather than "this name is wrong".
                     // lookup()'s separator is "::" — a dotted spelling never matches.
                     _unresolvedGroups.insert(g);
-                    qWarning("rpe: prefab group tag \"%s\" not found in the world — those prefabs "
+                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "prefab group tag \"%s\" not found in the world — those prefabs "
                              "stay ungrouped. Pass the tag's full path (\"game::npc::Enemy\") or a "
                              "world.use() alias; a dotted path is not resolved.",
                              qPrintable(g));
@@ -1310,7 +1311,7 @@ namespace rpe
                     world.query_builder().with(gid).build().each(
                         [&](flecs::entity) { ++onInstances; });
 
-                    qWarning("rpe: prefab group tag \"%s\" exists but no prefab carries it, so all "
+                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "prefab group tag \"%s\" exists but no prefab carries it, so all "
                              "%d prefab(s) stay ungrouped.%s%s%s Add the tag to the PREFAB entity "
                              "itself (instances inherit it through is_a).",
                              qPrintable(gname), prefabs.size(),

@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-15 (pin list format: `@` blocks, combo=, nameless options; TOML converter)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-15 (`rpe::setLogHandler` on branch `logger`; pin list format additions on `master`)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -127,6 +127,32 @@ page are in one component, every line needed a name to reach the limits, and
 - Considered and dropped: reading TOML or YAML directly (Notepad users, a new
   dependency, the TOML has no component either); a `rpe_pinlist_check` CLI for
   VS Code (the widget's footer already reports errors on save).
+
+## Done on branch `logger` (2026-12-15): `rpe::setLogHandler`
+
+The user wants rpe's messages in their own spdlog-based logger. See
+[logging.md](logging.md).
+- `rpe/core/Log.h` in `rpe_core` (shared, so one handler for the app and its
+  plugins): `setLogHandler`, `hasLogHandler`, `log`, `logf`, `logToQt`,
+  `logLevelName`. `LogLevel` has spdlog's numbers (trace 0 … critical 5).
+  Default: Info and up to Qt's log as "category: message", Trace/Debug dropped
+  (so the old `qWarning`s still reach Qt and the tests that capture them).
+  Thread-safe (handler held by `shared_ptr` under a mutex, called outside it);
+  a throwing handler is caught; re-entrant logging goes to Qt.
+- The seven `qWarning`s now go through it: `rpe.mirror` (5), `rpe.browser`,
+  `rpe.settings`.
+- `rpe.pinlist`: the widget logs its state (path, readable, content, lines
+  that show nothing) once it has been stable for 1 s (`pinListLogTimer`), only
+  what changed: file in use (info), unreadable (warning once) / readable again
+  (info), lines read (info), malformed lines (warning each, max 20), lines that
+  show nothing (debug only: at startup every line is one). New
+  `pinListFileOk()`.
+- `rpe_log_test` (+ `rpe_test_log_plugin` MODULE): API, default, throwing and
+  re-entrant handlers, 8 threads x 2000 messages while swapping the handler, a
+  handler replaced mid-call, a plugin sharing the handler, the mirror's warning
+  from the simulation thread, every pin list case (transient delete during a
+  save, ten quick saves, cap, startup before entities), settings save failure.
+- The user fast-forwards `logger` onto `master` locally.
 
 ## Open / waiting on the user
 

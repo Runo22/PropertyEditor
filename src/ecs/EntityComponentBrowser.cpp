@@ -1,3 +1,4 @@
+#include "rpe/core/Log.h"
 #include "rpe/ecs/EntityComponentBrowser.h"
 
 #include "rpe/core/PropertySearch.h"
@@ -1570,7 +1571,7 @@ namespace rpe
             });
             if (!why.isEmpty())
             {
-                qWarning("rpe: pair not added: %s", qPrintable(why));
+                rpe::logf(rpe::LogLevel::Warning, "rpe.browser", "pair not added: %s", qPrintable(why));
             }
             _componentList->setEntity(_world, _selectedEntity);
             _rebuildGroups();

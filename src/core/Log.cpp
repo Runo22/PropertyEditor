@@ -1,0 +1,123 @@
+#include "rpe/core/Log.h"
+
+#include <QMessageLogger>
+
+#include <cstdarg>
+#include <memory>
+#include <mutex>
+
+namespace rpe
+{
+    namespace
+    {
+        std::mutex& handlerMutex()
+        {
+            static std::mutex m;
+            return m;
+        }
+        // Swapped whole under the mutex and called through a copy of the pointer, so
+        // setLogHandler from one thread never pulls a handler out from under a call
+        // running on another.
+        std::shared_ptr<const LogHandler>& handlerSlot()
+        {
+            static std::shared_ptr<const LogHandler> h;
+            return h;
+        }
+        // Set while this thread is inside the host's handler: a message it logs
+        // through rpe::log goes to Qt instead of calling the handler again.
+        thread_local bool t_inHandler = false;
+    } // namespace
+
+    void setLogHandler(LogHandler handler)
+    {
+        std::shared_ptr<const LogHandler> next = handler ? std::make_shared<const LogHandler>(std::move(handler)) : nullptr;
+        std::lock_guard<std::mutex> lock(handlerMutex());
+        handlerSlot().swap(next);
+        // `next` (the old handler) is released here or by the last call still using it.
+    }
+
+    bool hasLogHandler()
+    {
+        std::lock_guard<std::mutex> lock(handlerMutex());
+        return handlerSlot() != nullptr;
+    }
+
+    void log(LogLevel level, const char* category, const QString& message)
+    {
+        const char* cat = category ? category : "rpe";
+        std::shared_ptr<const LogHandler> h;
+        {
+            std::lock_guard<std::mutex> lock(handlerMutex());
+            h = handlerSlot();
+        }
+        if (!h || t_inHandler)
+        {
+            logToQt(level, cat, message);
+            return;
+        }
+        t_inHandler = true;
+        try
+        {
+            (*h)(level, cat, message);
+        }
+        catch (...)
+        {
+            t_inHandler = false;
+            logToQt(level, cat, message);
+            logToQt(LogLevel::Warning, "rpe", QStringLiteral("the log handler threw; the message above went to Qt's log instead"));
+            return;
+        }
+        t_inHandler = false;
+    }
+
+    void logf(LogLevel level, const char* category, const char* format, ...)
+    {
+        va_list args;
+        va_start(args, format);
+        const QString message = QString::vasprintf(format, args);
+        va_end(args);
+        log(level, category, message);
+    }
+
+    void logToQt(LogLevel level, const char* category, const QString& message)
+    {
+        const QByteArray text = (QString::fromLatin1(category ? category : "rpe") + QStringLiteral(": ") + message).toUtf8();
+        QMessageLogger logger;
+        switch (level)
+        {
+            case LogLevel::Trace:
+            case LogLevel::Debug:
+                return; // not by default: the host's handler decides
+            case LogLevel::Info:
+                logger.info("%s", text.constData());
+                return;
+            case LogLevel::Warning:
+                logger.warning("%s", text.constData());
+                return;
+            case LogLevel::Error:
+            case LogLevel::Critical:
+                logger.critical("%s", text.constData());
+                return;
+        }
+    }
+
+    const char* logLevelName(LogLevel level)
+    {
+        switch (level)
+        {
+            case LogLevel::Trace:
+                return "trace";
+            case LogLevel::Debug:
+                return "debug";
+            case LogLevel::Info:
+                return "info";
+            case LogLevel::Warning:
+                return "warning";
+            case LogLevel::Error:
+                return "error";
+            case LogLevel::Critical:
+                return "critical";
+        }
+        return "?";
+    }
+} // namespace rpe

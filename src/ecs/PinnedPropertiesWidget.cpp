@@ -1,5 +1,6 @@
 #include "rpe/ecs/PinnedPropertiesWidget.h"
 
+#include "rpe/core/Log.h"
 #include "rpe/core/EditorHints.h"
 #include "rpe/core/NamedElement.h"
 #include "rpe/core/ReadOnly.h"
@@ -582,6 +583,11 @@ namespace rpe
         _reloadTimer->setSingleShot(true);
         _reloadTimer->setInterval(150);
         connect(_reloadTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::reloadPinList);
+        _logTimer = new QTimer(this);
+        _logTimer->setObjectName(QStringLiteral("pinListLogTimer")); // tests shorten it
+        _logTimer->setSingleShot(true);
+        _logTimer->setInterval(1000);
+        connect(_logTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::_flushLog);
         connect(_watcher, &QFileSystemWatcher::fileChanged, this, [this] { _reloadTimer->start(); });
         // The folder too: the file being created, or replaced by a rename.
         connect(_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { _reloadTimer->start(); });
@@ -1428,8 +1434,124 @@ namespace rpe
         return out;
     }
 
+    void PinnedPropertiesWidget::_noteLogState()
+    {
+        LogState now;
+        now.path = _pinListPath;
+        now.fileOk = _pinListFileOk;
+        now.entries = _pinList.entries;
+        for (const PinListEntry& e : unmatchedPinListLines())
+        {
+            if (e.valid)
+            {
+                now.unmatched.append(e.line);
+            }
+        }
+        if (now == _logPending && (_logTimer->isActive() || (_loggedOnce && now == _logged)))
+        {
+            return; // nothing new (polls call this all the time)
+        }
+        _logPending = now;
+        _logTimer->start(); // restart: log it once it has stayed like this a moment
+    }
+
+    void PinnedPropertiesWidget::_flushLog()
+    {
+        const LogState& now = _logPending;
+        const LogState last = _logged;
+        const bool first = !_loggedOnce;
+        _logged = now;
+        _loggedOnce = true;
+        if (!first && now == last)
+        {
+            return;
+        }
+        const char* cat = "rpe.pinlist";
+        const QString path = QDir::toNativeSeparators(now.path);
+        const QString name = QFileInfo(now.path).fileName();
+        const bool pathChanged = first || now.path != last.path;
+        const auto lines = [](int n) { return n == 1 ? QStringLiteral("1 line") : QStringLiteral("%1 lines").arg(n); };
+        if (pathChanged)
+        {
+            if (now.path.isEmpty())
+            {
+                if (!first)
+                {
+                    rpe::log(LogLevel::Info, cat, QStringLiteral("no pin list file"));
+                }
+                return;
+            }
+            rpe::log(LogLevel::Info, cat, QStringLiteral("pin list file: %1").arg(path));
+        }
+        if (now.path.isEmpty())
+        {
+            return;
+        }
+        if (!now.fileOk)
+        {
+            if (pathChanged || last.fileOk)
+            {
+                rpe::log(LogLevel::Warning, cat, QStringLiteral("can't read the pin list file %1: it shows nothing until it can be read").arg(path));
+            }
+            return;
+        }
+        const bool recovered = !pathChanged && !last.fileOk;
+        if (recovered)
+        {
+            rpe::log(LogLevel::Info, cat, QStringLiteral("the pin list file can be read again: %1").arg(path));
+        }
+        if (pathChanged || recovered || now.entries != last.entries)
+        {
+            QVector<const PinListEntry*> bad;
+            for (const PinListEntry& e : now.entries)
+            {
+                if (!e.valid)
+                {
+                    bad.append(&e);
+                }
+            }
+            rpe::log(bad.isEmpty() ? LogLevel::Info : LogLevel::Warning, cat,
+                bad.isEmpty() ? QStringLiteral("%1: %2 read").arg(name, lines(now.entries.size()))
+                              : QStringLiteral("%1: %2 read, %3 malformed (they show nothing)")
+                                    .arg(name, lines(now.entries.size()))
+                                    .arg(bad.size()));
+            constexpr int kMaxLines = 20; // a file that's all wrong doesn't flood the log
+            for (int i = 0; i < bad.size() && i < kMaxLines; ++i)
+            {
+                rpe::log(LogLevel::Warning, cat, QStringLiteral("%1:%2: %3 (%4)").arg(name).arg(bad[i]->line).arg(bad[i]->text, bad[i]->error));
+            }
+            if (bad.size() > kMaxLines)
+            {
+                rpe::log(LogLevel::Warning, cat, QStringLiteral("%1: \u2026and %2 more malformed").arg(name).arg(bad.size() - kMaxLines));
+            }
+        }
+        // Lines that show nothing (no entity has that component / field): only at
+        // debug level — at startup, before the simulation made its entities, every
+        // line is one of them.
+        QVector<int> newly;
+        for (int line : now.unmatched)
+        {
+            if (pathChanged || !last.unmatched.contains(line) || now.entries != last.entries)
+            {
+                newly.append(line);
+            }
+        }
+        for (int line : newly)
+        {
+            for (const PinListEntry& e : now.entries)
+            {
+                if (e.line == line)
+                {
+                    rpe::log(LogLevel::Debug, cat, QStringLiteral("%1:%2: %3 shows nothing (no entity has it now)").arg(name).arg(line).arg(e.text));
+                    break;
+                }
+            }
+        }
+    }
+
     void PinnedPropertiesWidget::_updateFooter()
     {
+        _noteLogState();
         QStringList text;
         QStringList tip;
         if (!_pinListPath.isEmpty())
@@ -2403,7 +2525,7 @@ namespace rpe
         if (s.status() != QSettings::NoError && !_saveWarned)
         {
             _saveWarned = true;
-            qWarning("PinnedPropertiesWidget: could not save its settings to %s (QSettings status %d)",
+            rpe::logf(rpe::LogLevel::Warning, "rpe.settings", "PinnedPropertiesWidget could not save its settings to %s (QSettings status %d)",
                      qPrintable(s.fileName()), static_cast<int>(s.status()));
         }
     }

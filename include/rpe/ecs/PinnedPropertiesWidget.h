@@ -191,6 +191,12 @@ namespace rpe
         // component and field. Malformed lines only while the first answer from
         // the simulation is still on its way, or without a channel.
         QVector<PinListEntry> unmatchedPinListLines() const;
+        // False while the pin list file in use can't be read (missing, locked);
+        // true when it can, or when no file is set.
+        bool pinListFileOk() const
+        {
+            return _pinListFileOk;
+        }
         // True if the row is there because of the pin list file.
         bool isFromPinList(qulonglong entity, const QString& component, const QString& path) const;
         QSet<QString> pinListPaths(qulonglong entity, const QString& component) const;
@@ -298,6 +304,8 @@ namespace rpe
         void _usePinListPath();
         void _watchPinListFile();
         void _updateFooter();
+        void _noteLogState(); // the footer's state changed: log it once it settles
+        void _flushLog();     // log what changed since the last time
         void _takeTargets(const QVector<MirrorChannel::AutoPinTarget>& targets);
         bool _followReplacements();
         void _syncRows();    // rows = session pins ∪ pin list targets
@@ -349,6 +357,28 @@ namespace rpe
         QString _pinListPath;        // in use
         PinList _pinList;
         bool _pinListFileOk = true; // the file could be read (or no file is set)
+        // Logging (rpe::log, category "rpe.pinlist"): the state is logged when it has
+        // been the same for a moment (an editor saving may remove the file briefly),
+        // and only what changed since it was last logged.
+        struct LogState
+        {
+            QString path;
+            bool fileOk = true;
+            QVector<PinListEntry> entries;
+            QVector<int> unmatched; // lines of valid entries that show nothing
+            bool operator==(const LogState& o) const
+            {
+                return path == o.path && fileOk == o.fileOk && entries == o.entries && unmatched == o.unmatched;
+            }
+            bool operator!=(const LogState& o) const
+            {
+                return !(*this == o);
+            }
+        };
+        LogState _logPending;
+        LogState _logged;
+        bool _loggedOnce = false;
+        QTimer* _logTimer = nullptr;
         QFileSystemWatcher* _watcher = nullptr;
         QTimer* _reloadTimer = nullptr;
         QVector<MirrorChannel::AutoPinRule> _rules;       // one per distinct Component.field

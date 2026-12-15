@@ -101,7 +101,8 @@ set(RPE_CORE_SOURCES
     src/core/ReadOnly.cpp
     src/core/OptionalSupport.cpp
     src/core/FlagsSupport.cpp
-    src/core/NamedElement.cpp)
+    src/core/NamedElement.cpp
+    src/core/Log.cpp)
 
 add_library(rpe_core SHARED ${RPE_CORE_SOURCES})
 add_library(rpe::core ALIAS rpe_core)
@@ -444,6 +445,18 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_dependencies(rpe_plugin_reload_test rpe_test_reload_plugin)
     target_compile_definitions(rpe_plugin_reload_test PRIVATE
         RPE_RELOAD_PLUGIN_PATH="$<TARGET_FILE:rpe_test_reload_plugin>")
+
+    # rpe::log: the handler, its default, threads, a plugin sharing it, and what
+    # the mirror and the pin list report.
+    add_library(rpe_test_log_plugin MODULE test/plugin/log_plugin.cpp)
+    target_link_libraries(rpe_test_log_plugin PRIVATE rpe_core)
+    set_target_properties(rpe_test_log_plugin PROPERTIES
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    add_executable(rpe_log_test test/log_test.cpp)
+    target_link_libraries(rpe_log_test PRIVATE rpe_gui)
+    add_dependencies(rpe_log_test rpe_test_log_plugin)
+    target_compile_definitions(rpe_log_test PRIVATE
+        RPE_LOG_PLUGIN_PATH="$<TARGET_FILE:rpe_test_log_plugin>")
 
     add_executable(rpe_preferred_component_test test/preferred_component_test.cpp)
     target_link_libraries(rpe_preferred_component_test PRIVATE rpe_gui)
