@@ -52,6 +52,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct FlightData
 {
@@ -84,6 +85,7 @@ struct Panel
     bool sw = false;
     int mode = 0;
     double level = 0.0;
+    float gain = 0.1f;
     Fault fault = Fault::None;
     std::vector<int> flags{ 0, 0, 0 };
 };
@@ -109,6 +111,7 @@ RTTR_REGISTRATION
         .property("sw", &Panel::sw)
         .property("mode", &Panel::mode)
         .property("level", &Panel::level)
+        .property("gain", &Panel::gain)
         .property("fault", &Panel::fault)
         .property("flags", &Panel::flags);
     rttr::registration::class_<Engine>("Engine").property("n1", &Engine::n1)(
@@ -767,6 +770,7 @@ static void testBlocksAndCombo()
                 "mode  | Mode | combo=1,2,3\n"
                 "fault | combo=0,1\n"
                 "level | combo=0.5,1\n"
+                "gain  | combo=0.1,0.2\n"
                 "flags[1] | Second | combo=0,1\n");
     check("one '@ …_*_T' line: both model versions",
           env.waitFor([&] {
@@ -826,6 +830,10 @@ static void testBlocksAndCombo()
     check("an enum: its number", panel.get<Panel>().fault == Fault::Left);
     choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.level"), 0);
     check("a double: 0.5", panel.get<Panel>().level == 0.5);
+    QTreeWidgetItem* gain = rowUnder(entityItem(env.tree, "Panel_1"), "Panel.gain");
+    check("a float 0.1 is the combo's 0.1: not red", gain && gain->foreground(1).style() == Qt::NoBrush);
+    choose(gain, 1, &opened);
+    check("...opened at it; 0.2 written", opened == 0 && panel.get<Panel>().gain == 0.2f);
     choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.flags.[1]"), 1);
     check("an array element", panel.get<Panel>().flags == std::vector<int>({ 0, 1, 0 }));
 }

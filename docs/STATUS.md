@@ -100,7 +100,7 @@ unmodified `master` behaves the same):
 - The offscreen platform needs `QT_QPA_FONTDIR=C:/Windows/Fonts` for text in
   screenshots.
 
-## Done: pin list format additions (2026-12-15, branch `claude/busy-lamport-n94tkn`)
+## Done: pin list format additions (2026-12-15, on `master`)
 
 Asked for by the user after converting their TOML filter files: most fields of a
 page are in one component, every line needed a name to reach the limits, and
@@ -114,7 +114,8 @@ page are in one component, every line needed a name to reach the limits, and
 - `precision=` = `decimals=`; `combo=0,1,2` (numbers only, comma-separated, no
   decimal comma there): the cell editor is a QComboBox of those values (popup
   opens at once, choosing commits), a live value not in the list shows red
-  ("Not one of …"). Works on arithmetic, bool (0/1) and enums (their integer).
+  ("Not one of …"). Works on arithmetic, bool (0/1) and enums (their integer);
+  values compare with a 1e-6 relative tolerance (a float 0.1 is the combo's 0.1).
 - `field[0]` reads as `field.[0]` (pin list parser only).
 - `tools/toml2pins/toml2pins.py` (+ Turkish README, unittest): one-time
   conversion of the old `[[filters]]` TOML; warns about everything it can't
@@ -131,8 +132,7 @@ page are in one component, every line needed a name to reach the limits, and
 
 1. **Try the pin list in the real app** (Windows): the host passes its file
    through `Settings::pinListFile`; check a plugin swap with file rows and
-   session pins; convert the real TOML files with `toml2pins.py`. Merge
-   `claude/busy-lamport-n94tkn` into `master` once the user is happy. (The old "auto-pin rules gone after restart" report is moot:
+   session pins; convert the real TOML files with `toml2pins.py`. (The old "auto-pin rules gone after restart" report is moot:
    the rules are the file now.)
 2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
    real app shows "double" too.

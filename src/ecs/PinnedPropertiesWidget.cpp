@@ -47,6 +47,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 
@@ -248,6 +249,20 @@ namespace rpe
             return v.convert(t) ? v : rttr::variant();
         }
 
+        // Where a value is in a combo=… list (-1: not there). With a tolerance: a
+        // float field holding 0.1 reads back as 0.100000001.
+        int comboIndex(const QVector<double>& combo, double d)
+        {
+            for (int i = 0; i < combo.size(); ++i)
+            {
+                if (std::abs(combo[i] - d) <= 1e-6 * std::max(1.0, std::abs(combo[i])))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
         // The editor of a combo=… row (told apart from the factory's editors).
         constexpr const char* kPinComboEditor = "rpePinComboEditor";
 
@@ -394,7 +409,8 @@ namespace rpe
                 {
                     bool ok = false;
                     const double d = comboNumber(_values->value(key), &ok);
-                    box->setCurrentIndex(ok ? box->findData(d) : -1); // not in the list: none chosen
+                    const Row* row = _rowAt(index);
+                    box->setCurrentIndex(ok && row ? comboIndex(row->combo, d) : -1); // not in the list: none chosen
                     box->setProperty("rpeComboOpening", box->currentIndex());
                     return;
                 }
@@ -1732,7 +1748,7 @@ namespace rpe
             const rttr::variant v = _lastValues.value(k);
             bool ok = false;
             const double d = v.is_valid() ? comboNumber(v, &ok) : 0.0;
-            if (ok && !row.combo.contains(d))
+            if (ok && comboIndex(row.combo, d) < 0)
             {
                 fg = QBrush(QColor(0xE5, 0x48, 0x4D));
                 QStringList values;
