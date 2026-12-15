@@ -21,6 +21,19 @@
 //    The handler must be thread-safe (spdlog is).
 //  - One handler per process: it lives in rpe_core (a shared library), so the
 //    application and every plugin share it. Set it before attaching a mirror.
+//  - Set from a PLUGIN: the handler's code is in that plugin, so take it away
+//    before the plugin is unloaded — after its mirror is detached and its rpe
+//    widgets are deleted, before its logger is shut down. ScopedLogHandler does
+//    that when it goes out of scope (keep it in the plugin's main object):
+//
+//        struct MyPlugin {
+//            rpe::ScopedLogHandler log{ [](rpe::LogLevel l, const char* c, const QString& m) { … } };
+//            // … the mirror, the widgets: declared AFTER `log`, destroyed before it
+//        };
+//
+//    A message logged after the plugin was unloaded, with its handler still
+//    set, would call into code that is gone. (A handler simply left set when
+//    the process exits is fine: rpe never destroys it.)
 //  - Messages are rare by design: a state is reported when it CHANGES (a file
 //    that becomes unreadable, a pin list whose content changed), never per
 //    frame or per reload.
@@ -32,6 +45,7 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 
 namespace rpe
 {
@@ -52,6 +66,21 @@ namespace rpe
     void setLogHandler(LogHandler handler);
     // True if a host handler is set.
     bool hasLogHandler();
+
+    // Sets a handler for its lifetime; the destructor puts the previous one back
+    // (unless another was set since). For a plugin: see above.
+    class ScopedLogHandler
+    {
+    public:
+        explicit ScopedLogHandler(LogHandler handler);
+        ~ScopedLogHandler();
+        ScopedLogHandler(const ScopedLogHandler&) = delete;
+        ScopedLogHandler& operator=(const ScopedLogHandler&) = delete;
+
+    private:
+        const void* _mine = nullptr;           // the handler this set
+        std::shared_ptr<std::shared_ptr<const LogHandler>> _previous;
+    };
 
     // Send a message (rpe's own code uses this; a host may too). Thread-safe.
     void log(LogLevel level, const char* category, const QString& message);

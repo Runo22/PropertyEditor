@@ -10,18 +10,23 @@ namespace rpe
 {
     namespace
     {
+        // Both are created once and never destroyed. The handler's code usually
+        // lives in the host's plugin: destroying it while the process exits — after
+        // that plugin was unloaded — would call into code that is gone (the crash at
+        // exit this replaced). And a message logged by another static's destructor
+        // must still find a working mutex.
         std::mutex& handlerMutex()
         {
-            static std::mutex m;
-            return m;
+            static std::mutex* m = new std::mutex;
+            return *m;
         }
         // Swapped whole under the mutex and called through a copy of the pointer, so
         // setLogHandler from one thread never pulls a handler out from under a call
         // running on another.
         std::shared_ptr<const LogHandler>& handlerSlot()
         {
-            static std::shared_ptr<const LogHandler> h;
-            return h;
+            static std::shared_ptr<const LogHandler>* h = new std::shared_ptr<const LogHandler>;
+            return *h;
         }
         // Set while this thread is inside the host's handler: a message it logs
         // through rpe::log goes to Qt instead of calling the handler again.
@@ -34,6 +39,27 @@ namespace rpe
         std::lock_guard<std::mutex> lock(handlerMutex());
         handlerSlot().swap(next);
         // `next` (the old handler) is released here or by the last call still using it.
+    }
+
+    ScopedLogHandler::ScopedLogHandler(LogHandler handler)
+    {
+        std::shared_ptr<const LogHandler> next = handler ? std::make_shared<const LogHandler>(std::move(handler)) : nullptr;
+        _mine = next.get();
+        std::lock_guard<std::mutex> lock(handlerMutex());
+        _previous = std::make_shared<std::shared_ptr<const LogHandler>>(handlerSlot());
+        handlerSlot().swap(next);
+    }
+
+    ScopedLogHandler::~ScopedLogHandler()
+    {
+        std::shared_ptr<const LogHandler> old;
+        std::lock_guard<std::mutex> lock(handlerMutex());
+        if (handlerSlot().get() == _mine) // not replaced since: put the previous one back
+        {
+            old = handlerSlot();
+            handlerSlot() = *_previous;
+        }
+        // `old` (ours) is released here, while the module that made it is still loaded.
     }
 
     bool hasLogHandler()

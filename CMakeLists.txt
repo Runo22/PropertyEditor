@@ -452,6 +452,14 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     target_link_libraries(rpe_test_log_plugin PRIVATE rpe_core)
     set_target_properties(rpe_test_log_plugin PROPERTIES
         CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(rpe_test_log_plugin PRIVATE -fno-gnu-unique) # really unloads
+    endif()
+    add_executable(rpe_log_unload_test test/log_unload_test.cpp)
+    target_link_libraries(rpe_log_unload_test PRIVATE rpe_core)
+    add_dependencies(rpe_log_unload_test rpe_test_log_plugin)
+    target_compile_definitions(rpe_log_unload_test PRIVATE
+        RPE_LOG_PLUGIN_PATH="$<TARGET_FILE:rpe_test_log_plugin>")
     add_executable(rpe_log_test test/log_test.cpp)
     target_link_libraries(rpe_log_test PRIVATE rpe_gui)
     add_dependencies(rpe_log_test rpe_test_log_plugin)

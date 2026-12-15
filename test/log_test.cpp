@@ -243,16 +243,20 @@ static void testThreads()
     constexpr int kThreads = 8;
     constexpr int kEach = 2000;
     std::atomic<bool> go{ false };
+    std::atomic<int> done{ 0 };
     std::vector<std::thread> threads;
     for (int t = 0; t < kThreads; ++t)
-        threads.emplace_back([&go] {
+        threads.emplace_back([&go, &done] {
             while (!go)
                 std::this_thread::yield();
             for (int i = 0; i < kEach; ++i)
                 rpe::log(LogLevel::Warning, "rpe.thread", QStringLiteral("m"));
+            ++done;
         });
     go = true;
-    for (int i = 0; i < 300; ++i)
+    // Swap until every thread is through (however slow they run, e.g. under a
+    // sanitizer), at least 300 times.
+    for (int i = 0; i < 300 || done < kThreads; ++i)
     {
         if (i % 3 == 2)
             rpe::setLogHandler({});

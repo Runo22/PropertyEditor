@@ -42,6 +42,44 @@ rpe::setLogHandler([](rpe::LogLevel level, const char* category, const QString& 
   Qt's log (no recursion).
 - `rpe::logf(level, category, "printf %s", …)` is the printf-style form.
 
+## From a plugin
+
+If the handler is set by a **plugin** (a DLL the host loads), its code lives
+in that plugin. Take it away before the plugin is unloaded. `ScopedLogHandler`
+does it when it is destroyed; keep it in the plugin's main object, declared
+**before** the mirror and the widgets so it is destroyed **after** them:
+
+```cpp
+struct MyPlugin
+{
+    rpe::ScopedLogHandler log{ [](rpe::LogLevel l, const char* c, const QString& m) {
+        MY_LOG(my_logger, static_cast<spdlog::level::level_enum>(l), "[{}] {}", c, m);
+    } };
+    rpe::EcsMirror mirror;                       // declared after `log`:
+    std::unique_ptr<rpe::PinnedPropertiesWidget> pins; // destroyed before it
+};
+```
+
+Shutting the plugin down, in this order:
+
+1. stop the runtime (simulation) thread and `mirror.detach()`;
+2. delete the rpe widgets (browser, pinned properties) on the Qt thread;
+3. take the handler away: the `ScopedLogHandler` goes, or `rpe::setLogHandler({})`;
+4. shut the plugin's logger down (`spdlog::drop`, `spdlog::shutdown`);
+5. unload the plugin.
+
+Which thread sets it doesn't matter (it's thread-safe); set it before the
+runtime thread creates the mirror, so the mirror's first messages reach it.
+
+- A handler left set when the **process exits** is fine: rpe never destroys
+  it. (Before this it was destroyed at exit, after the plugin was gone, and
+  the program crashed while closing.)
+- A message logged **after** the plugin is unloaded, while its handler is
+  still set, calls into code that is gone. Steps 1–3 make sure nothing logs
+  then.
+- The handler must not use the logger after step 4: if the runtime thread can
+  still log, stop it first.
+
 ## Categories and messages
 
 | Category | Level | When |
