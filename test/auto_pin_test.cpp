@@ -47,6 +47,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -71,6 +72,22 @@ struct Other
 {
     int x = 1;
 };
+// A panel of switches: numbers offered as a list (combo=…), an array of them.
+enum class Fault
+{
+    None = 0,
+    Left = 1,
+    Right = 2,
+};
+struct Panel
+{
+    bool sw = false;
+    int mode = 0;
+    double level = 0.0;
+    Fault fault = Fault::None;
+    std::vector<int> flags{ 0, 0, 0 };
+};
+
 // With RTTR hints: a label and a range.
 struct Engine
 {
@@ -86,6 +103,14 @@ RTTR_REGISTRATION
     rttr::registration::class_<ExtU_ModelA_V_1_12_T>("ExtU_ModelA_V_1_12_T").property("flap_deg", &ExtU_ModelA_V_1_12_T::flap_deg);
     rttr::registration::class_<ExtU_ModelA_V_1_13_T>("ExtU_ModelA_V_1_13_T").property("flap_deg", &ExtU_ModelA_V_1_13_T::flap_deg);
     rttr::registration::class_<Other>("Other").property("x", &Other::x);
+    rttr::registration::enumeration<Fault>("Fault")(rttr::value("None", Fault::None), rttr::value("Left", Fault::Left),
+                                                    rttr::value("Right", Fault::Right));
+    rttr::registration::class_<Panel>("Panel")
+        .property("sw", &Panel::sw)
+        .property("mode", &Panel::mode)
+        .property("level", &Panel::level)
+        .property("fault", &Panel::fault)
+        .property("flags", &Panel::flags);
     rttr::registration::class_<Engine>("Engine").property("n1", &Engine::n1)(
         rttr::metadata(rpe::hint::Label, "Fan speed"), rttr::metadata(rpe::hint::Min, 0.0), rttr::metadata(rpe::hint::Max, 100.0));
 }
@@ -499,6 +524,90 @@ static void testParserColumns()
     check("the line for a field", Widget::pinListLine("sim::Gear", "gear.[0].load") == "Gear.gear.[0].load");
 }
 
+// ── 1a. "@ Component" blocks, options without a name, combo, name[0] ───────────
+static void testParserBlocks()
+{
+    printf("\n-- the pin list format: blocks, combo --\n");
+    const auto list = Widget::parsePinList("A.before\n"
+                                           "@ ExtU_*_T   # every line below is a field\n"
+                                           "[Inputs]\n"
+                                           "flap_deg\n"
+                                           "gear.load | min=0 max=1\n"
+                                           "sw | combo=0, 1\n"
+                                           "mode | Mode | combo=1,2,3 precision=2\n"
+                                           "flags[2] | Third | combo=0,1\n"
+                                           "ExtU_ModelA_V_1_12_T.flap_deg | Pasted\n"
+                                           "[Other]\n"
+                                           "x | Gear=down now\n"
+                                           "a | combo=\n"
+                                           "b | combo=0,x\n"
+                                           "c | combo=0,5 min=-0,5\n"
+                                           "d | a=1 b=2 | max=1\n"
+                                           "e | wrong=1\n"
+                                           "@\n"
+                                           "B.after[0][1]\n"
+                                           "@ two words\n"
+                                           "lost\n"
+                                           "@ *\n"
+                                           "gear.load\n");
+    const auto& e = list.entries;
+    check("seventeen lines", e.size() == 17);
+    if (e.size() != 17)
+        return;
+    check("before any '@': Component.field", e[0].valid && e[0].component == "A" && e[0].field == "before");
+    check("'@' gives the lines its component, across [Title]s",
+          e[1].valid && e[1].component == "ExtU_*_T" && e[1].field == "flap_deg" && e[1].group == "Inputs"
+              && list.groups.contains("Inputs") && e[10].component == "ExtU_*_T" && e[10].group == "Other");
+    check("...a dotted line is a nested field there", e[2].valid && e[2].component == "ExtU_*_T" && e[2].field == "gear.load");
+    check("options without a name", e[2].name.isEmpty() && e[2].min == 0.0 && e[2].max == 1.0);
+    check("combo values, spaces after the comma",
+          e[3].valid && e[3].name.isEmpty() && e[3].combo == QVector<double>({ 0.0, 1.0 }));
+    check("a name, a combo and precision= (= decimals=)",
+          e[4].valid && e[4].name == "Mode" && e[4].combo == QVector<double>({ 1.0, 2.0, 3.0 }) && e[4].decimals == 2);
+    check("name[2] reads as name.[2]", e[5].valid && e[5].field == "flags.[2]" && e[5].name == "Third");
+    check("a pasted Component.field that matches the '@' keeps its component",
+          e[6].valid && e[6].component == "ExtU_ModelA_V_1_12_T" && e[6].field == "flap_deg" && e[6].name == "Pasted");
+    check("a second column that isn't all key=value is a name", e[7].valid && e[7].field == "x" && e[7].name == "Gear=down now");
+    check("an empty combo is an error", !e[8].valid && e[8].error.contains("combo needs values") && e[8].combo.isEmpty());
+    check("a combo value that isn't a number is an error", !e[9].valid && e[9].error.contains("\"x\""));
+    check("combo: the comma separates (0,5 is two values); min keeps its decimal comma",
+          e[10].valid && e[10].combo == QVector<double>({ 0.0, 5.0 }) && e[10].min == -0.5);
+    check("with three columns the second is always the name", e[11].valid && e[11].name == "a=1 b=2" && e[11].max == 1.0);
+    check("an unknown option in the second column is reported", !e[12].valid && e[12].error.contains("wrong"));
+    check("a bare '@' ends the block; [0][1] reads as .[0].[1]",
+          e[13].valid && e[13].component == "B" && e[13].field == "after.[0].[1]");
+    check("a malformed '@' is reported", !e[14].valid && e[14].error.contains("@ Component"));
+    check("...and its lines don't take the last one", !e[15].valid && e[15].error == "not Component.field");
+    check("'@ *': every line is a field, also a dotted one",
+          e[16].valid && e[16].component == "*" && e[16].field == "gear.load");
+    check("a combo isn't kept on a line with an error", e[9].combo.isEmpty());
+    // One "@" line covers a model update: the wildcard takes both versions.
+    check("an old file still reads the same", Widget::parsePinList("A.b | Name\n").entries.value(0).name == "Name");
+}
+
+// ── 1c. What tools/toml2pins writes reads without an error ───────────────────────
+static void testConverterOutput()
+{
+    printf("\n-- toml2pins output --\n");
+    const QByteArray text = readFile(QStringLiteral(RPE_SOURCE_DIR "/tools/toml2pins/test/sample_expected.txt"));
+    check("the converter's sample output is there", !text.isEmpty());
+    const auto list = Widget::parsePinList(QString::fromUtf8(text));
+    const auto& e = list.entries;
+    check("every line reads", e.size() == 13 && std::all_of(e.cbegin(), e.cend(), [](const auto& x) { return x.valid; }));
+    if (e.size() != 13)
+        return;
+    check("its groups", list.groups == QStringList({ "Panel Inputs", "Panel Failures" }));
+    check("the '@' component on every line",
+          std::all_of(e.cbegin(), e.cend(), [](const auto& x) { return x.component == "ExtU_ModelA_*_T"; }));
+    check("a combo without a name", e[0].field == "master_switch" && e[0].name.isEmpty() && e[0].combo == QVector<double>({ 0, 1 }));
+    check("limits without a name, precision",
+          e[1].min == -10000.0 && e[1].max == 10000.0 && e[1].step == 0.1 && e[1].decimals == 1);
+    check("a name and limits", e[7].field == "friction_pct" && e[7].name == "Friction" && e[7].max == 1.0);
+    check("the whole array, then its elements",
+          e[8].field == "enabledFlags" && e[9].field == "enabledFlags.[0]" && e[9].name == "hinge_enabled"
+              && e[12].field == "enabledFlags.[3]" && e[12].combo == QVector<double>({ 1, 2, 3 }));
+}
+
 // ── 1b. A component whose name changed with the model version ──────────────────
 static void testSimilarNames()
 {
@@ -639,6 +748,86 @@ static void testGroupsNamesLimits()
     env.pump(3);
     check("a malformed line: its error in the footer's tooltip",
           env.footerText() == "1 line not found" && env.footer->toolTip().contains("min is above max"));
+}
+
+// ── 3c. "@" blocks and combo=… on live entities ─────────────────────────────────
+static void testBlocksAndCombo()
+{
+    printf("\n-- blocks and combo, live --\n");
+    Env env;
+    env.world.entity("Jet_1").set<ExtU_ModelA_V_1_12_T>({ -2.5 });
+    env.world.entity("Jet_2").set<ExtU_ModelA_V_1_13_T>({ 1.5 });
+    auto panel = env.world.entity("Panel_1").set<Panel>({});
+    rpe::TypeBridge::registerTypes<ExtU_ModelA_V_1_12_T, ExtU_ModelA_V_1_13_T, Panel>();
+    env.setList("@ ExtU_ModelA_*_T\n"
+                "flap_deg | Flaps\n"
+                "@ Pan*\n"
+                "[Switches]\n"
+                "sw    | combo=0,1\n"
+                "mode  | Mode | combo=1,2,3\n"
+                "fault | combo=0,1\n"
+                "level | combo=0.5,1\n"
+                "flags[1] | Second | combo=0,1\n");
+    check("one '@ …_*_T' line: both model versions",
+          env.waitFor([&] {
+              return env.value("Jet_1", "ExtU_ModelA_V_1_12_T.flap_deg") == shown(-2.5)
+                  && env.value("Jet_2", "ExtU_ModelA_V_1_13_T.flap_deg") == shown(1.5)
+                  && env.value("Panel_1", "Panel.flags.[1]") == "0";
+          }) && env.footerText().isEmpty());
+    QTreeWidgetItem* p1 = entityItem(env.tree, "Panel_1");
+    QTreeWidgetItem* mode = rowUnder(p1, "Panel.mode");
+    const QColor red(0xE5, 0x48, 0x4D);
+    check("a value not in the combo: red, with the values",
+          mode && mode->foreground(1).color() == red && mode->toolTip(1).startsWith("Not one of 1, 2, 3"));
+    QTreeWidgetItem* sw = rowUnder(p1, "Panel.sw");
+    check("a value in the combo: not red", sw && sw->foreground(1).style() == Qt::NoBrush);
+    QTreeWidgetItem* second = rowUnder(p1, "Panel.flags.[1]");
+    check("name[1] in the file: the element's row, with its name", second && second->text(0) == "Second");
+
+    auto* d = pintest::delegate(env.tree);
+    QStyleOptionViewItem opt;
+    // Choose a value in a row's combo; returns the items it offered.
+    const auto choose = [&](QTreeWidgetItem* row, int item, int* openedAt = nullptr) {
+        QStringList items;
+        if (!row)
+            return items;
+        const QModelIndex idx = pintest::index(env.tree, row);
+        QWidget* ed = d->createEditor(env.tree->viewport(), opt, idx);
+        auto* box = qobject_cast<QComboBox*>(ed);
+        if (box)
+        {
+            for (int i = 0; i < box->count(); ++i)
+                items << box->itemText(i);
+            d->setEditorData(box, idx);
+            if (openedAt)
+                *openedAt = box->currentIndex();
+            box->setCurrentIndex(item);
+            d->setModelData(box, env.tree->model(), idx);
+        }
+        if (ed)
+        {
+            emit d->closeEditor(ed);
+            delete ed;
+        }
+        env.pump(3);
+        return items;
+    };
+    int opened = 99;
+    check("the editor is a list of the values", choose(mode, 1, &opened) == QStringList({ "1", "2", "3" }));
+    check("...none chosen when the value isn't one of them", opened == -1);
+    check("...choosing one writes it", panel.get<Panel>().mode == 2);
+    check("...and it isn't red any more", env.waitFor([&] {
+        QTreeWidgetItem* r = rowUnder(entityItem(env.tree, "Panel_1"), "Panel.mode");
+        return r && r->foreground(1).style() == Qt::NoBrush;
+    }));
+    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.sw"), 1, &opened);
+    check("a bool: 0/1 is false/true, opened at false", opened == 0 && panel.get<Panel>().sw);
+    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.fault"), 1);
+    check("an enum: its number", panel.get<Panel>().fault == Fault::Left);
+    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.level"), 0);
+    check("a double: 0.5", panel.get<Panel>().level == 0.5);
+    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.flags.[1]"), 1);
+    check("an array element", panel.get<Panel>().flags == std::vector<int>({ 0, 1, 0 }));
 }
 
 // ── 5b. Session pins follow a replacement entity ────────────────────────────────
@@ -1111,6 +1300,8 @@ int main(int argc, char** argv)
 
     testParser();
     testParserColumns();
+    testParserBlocks();
+    testConverterOutput();
     testRules();
     testSimilarNames();
     testNotFound();
@@ -1118,6 +1309,7 @@ int main(int argc, char** argv)
     testLifecycle();
     testPinsAndEditing();
     testGroupsNamesLimits();
+    testBlocksAndCombo();
     testSessionReplacement();
     testViews();
     testPersistence();

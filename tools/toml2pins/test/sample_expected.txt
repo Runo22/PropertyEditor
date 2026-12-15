@@ -1,0 +1,23 @@
+# Pin list made from sample.toml by toml2pins.py.
+# Edit it freely: the TOML is no longer read.
+
+@ ExtU_ModelA_*_T
+
+[Panel Inputs]
+master_switch   | combo=0,1
+sensor_noise    | min=-10000 max=10000 step=0.1 precision=1
+track_angle_deg | min=-1000 max=1000 precision=0
+button_state    | combo=0,1
+
+[Panel Failures]
+fault_flag      | combo=0,1
+stuck_pos_deg   | min=-24 max=24 step=0.001 precision=3
+failure_mode    | combo=0,1,2,3
+friction_pct    | Friction      | min=0 max=1 step=0.1 precision=1
+enabledFlags
+enabledFlags[0] | hinge_enabled | combo=0,1
+# was: enabeldFlags[1]
+enabledFlags[1] | brake_enabled | combo=0,1
+# was: enabledFlag[2]
+enabledFlags[2] | ground        | combo=0,1
+enabledFlags[3] | condition     | combo=1,2,3

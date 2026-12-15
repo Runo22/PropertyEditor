@@ -19,6 +19,7 @@
 #include <rttr/registration.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QFile>
 #include <QListWidget>
 #include <QMenu>
@@ -30,6 +31,8 @@
 #include <QThread>
 #include <QTimer>
 #include <QTreeView>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 #include <functional>
 
@@ -38,6 +41,7 @@ struct FlightData
     double calibrated_airspeed = 0.0;
     double altitude = 0.0;
     double mach = 0.0;
+    int gear_lever = 1;
 };
 struct ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
 {
@@ -59,7 +63,8 @@ RTTR_REGISTRATION
     rttr::registration::class_<FlightData>("FlightData")
         .property("calibrated_airspeed", &FlightData::calibrated_airspeed)
         .property("altitude", &FlightData::altitude)
-        .property("mach", &FlightData::mach);
+        .property("mach", &FlightData::mach)
+        .property("gear_lever", &FlightData::gear_lever);
     using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
     rttr::registration::class_<U>("ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T")
         .property("dFlaperonR_deg", &U::dFlaperonR_deg)
@@ -85,8 +90,8 @@ int main(int argc, char** argv)
     using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
     rpe::TypeBridge::registerTypes<FlightData, U, U2, Y>();
     flecs::world world;
-    auto jet1 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
-    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498 }).set<U2>({ -1.95, -1.97 }).set<Y>({ 0.98 });
+    auto jet1 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512, 1 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
+    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498, 2 }).set<U2>({ -1.95, -1.97 }).set<Y>({ 0.98 });
 
     rpe::EcsMirror mirror;
     mirror.attach(&world);
@@ -108,8 +113,11 @@ int main(int argc, char** argv)
                    "FlightData.mach | Mach\n"
                    "\n"
                    "[Controls]\n"
-                   "ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T.dFlaperonR_deg | Flaperon R | min=-25 max=25\n"
-                   "ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T.dFlaperonL_deg | Flaperon L | min=-25 max=25\n"
+                   "FlightData.gear_lever | Gear lever | combo=0,1\n"
+                   "@ ExtU_ModelA_*_T\n"
+                   "dFlaperonR_deg | Flaperon R | min=-25 max=25\n"
+                   "dFlaperonL_deg | Flaperon L | min=-25 max=25\n"
+                   "@\n"
                    "FlightData.no_such_field\n");
     }
     w.setPinListFile(dir.path() + QStringLiteral("/pins.txt"));
@@ -137,6 +145,46 @@ int main(int argc, char** argv)
     w.setViewMode(rpe::PinnedPropertiesWidget::ViewMode::ByEntity);
     jet2.destruct();
     shot(&w, 560, 330, "one_entity");
+
+    // A combo=… row's editor: the list of its values, open.
+    if (auto* tree = w.findChild<QTreeWidget*>())
+    {
+        w.resize(560, 420);
+        settle();
+        QTreeWidgetItem* gear = nullptr;
+        for (QTreeWidgetItemIterator it(tree); *it && !gear; ++it)
+            if ((*it)->text(0) == QStringLiteral("Gear lever"))
+                gear = *it;
+        if (gear)
+        {
+            tree->scrollToItem(gear);
+            tree->editItem(gear, 1);
+            for (int i = 0; i < 10; ++i)
+            {
+                QCoreApplication::processEvents();
+                QThread::msleep(15);
+            }
+            const QPixmap base = w.grab();
+            QPixmap out(base);
+            if (QWidget* popup = QApplication::activePopupWidget())
+            {
+                const QPixmap pop = popup->grab();
+                QPainter p(&out);
+                // Under the cell's combo (the offscreen platform places popups anywhere).
+                QPoint at = w.mapFromGlobal(popup->mapToGlobal(QPoint(0, 0)));
+                if (auto* box = tree->viewport()->findChild<QComboBox*>())
+                    at = box->mapTo(&w, QPoint(0, box->height()));
+                p.drawPixmap(at, pop);
+                p.end();
+                popup->close();
+            }
+            out.save(prefix + QStringLiteral("_combo.png"));
+            tree->closePersistentEditor(gear, 1);
+            if (QWidget* ed = tree->indexWidget(tree->currentIndex()))
+                ed->close();
+            settle();
+        }
+    }
 
     // The pin list file menu.
     if (auto* more = w.findChild<QToolButton*>(QStringLiteral("pinListMenu")))

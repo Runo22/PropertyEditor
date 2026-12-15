@@ -25,7 +25,8 @@
 | [ecs-browser.md](ecs-browser.md) | `EntityComponentBrowser`: direct vs mirror mode, settings, selection, keyboard, **search all components**, tags & pairs, add/remove components, spawning prefabs, deleting, custom menus |
 | [threading-mirror.md](threading-mirror.md) | `EcsMirror`: **which thread does what**, pump modes, rate cap and scan settings, diagnostics, how edits travel, guard mode |
 | [pinned-properties.md](pinned-properties.md) | The cross-entity watch list: pinning, auto-pins on every entity, views, live values, in-row editing, persistence |
-| [pin-list-plan.md](pin-list-plan.md) | Agreed plan for the pin list file redesign (not implemented yet) |
+| [pin-list-plan.md](pin-list-plan.md) | The plan the pin list file redesign followed (implemented) |
+| [../tools/toml2pins/README.md](../tools/toml2pins/README.md) | Converting a TOML filter file to a pin list file (Turkish) |
 | [STATUS.md](STATUS.md) | Development status / handoff: branches, done, open items, how to build and test |
 | [health-checks.md](health-checks.md) | On-demand diagnostics: every check, its severity and fix; `explainResolve`; recipes |
 | [pitfalls.md](pitfalls.md) | Symptom → cause table, threading, names, plugins & builds, prefabs, editing semantics, performance, limits by design |

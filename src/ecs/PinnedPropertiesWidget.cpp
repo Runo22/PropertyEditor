@@ -202,6 +202,55 @@ namespace rpe
             return rttr::type::get_by_name(std::string()); // invalid
         }
 
+        // A value as a combo=… number: arithmetic, bool (0/1) or an enum's integer.
+        double comboNumber(const rttr::variant& v, bool* ok)
+        {
+            *ok = false;
+            if (!v.is_valid())
+            {
+                return 0.0;
+            }
+            const rttr::type t = TypeRenderer::rawType(v.get_type());
+            if (t.is_enumeration())
+            {
+                *ok = true;
+                return double(TypeRenderer::enumBits(v));
+            }
+            if (t == rttr::type::get<bool>())
+            {
+                *ok = true;
+                return v.to_bool() ? 1.0 : 0.0;
+            }
+            if (t.is_arithmetic())
+            {
+                return v.to_double(ok);
+            }
+            return 0.0;
+        }
+
+        // A combo=… number as a value of the field's type (enums travel as their
+        // integer, as in setModelData). Invalid when the type isn't a number.
+        rttr::variant comboValue(double d, const rttr::type& t)
+        {
+            if (t.is_enumeration())
+            {
+                return rttr::variant(static_cast<int64_t>(d));
+            }
+            if (t == rttr::type::get<bool>())
+            {
+                return rttr::variant(d != 0.0);
+            }
+            if (!t.is_arithmetic())
+            {
+                return rttr::variant();
+            }
+            rttr::variant v(d);
+            return v.convert(t) ? v : rttr::variant();
+        }
+
+        // The editor of a combo=… row (told apart from the factory's editors).
+        constexpr const char* kPinComboEditor = "rpePinComboEditor";
+
         // QTreeWidget with its index ↔ item mapping reachable by the delegate.
         class PinTree : public QTreeWidget
         {
@@ -301,6 +350,24 @@ namespace rpe
                 {
                     return nullptr;
                 }
+                if (!row->combo.isEmpty() && comboValue(row->combo.first(), t).is_valid())
+                {
+                    // combo=…: a list of the values; choosing one commits it.
+                    auto* box = new QComboBox(parent);
+                    box->setProperty(kPinComboEditor, true);
+                    for (double v : row->combo)
+                    {
+                        box->addItem(QString::number(v), v);
+                    }
+                    _arm(key);
+                    auto* self = const_cast<PinCellDelegate*>(this);
+                    QObject::connect(box, QOverload<int>::of(&QComboBox::activated), self, [self, box](int) {
+                        emit self->commitData(box);
+                        emit self->closeEditor(box);
+                    });
+                    QTimer::singleShot(0, box, [box] { box->showPopup(); }); // one double-click to choose
+                    return box;
+                }
                 varedit::EditorHints hints;
                 hints.min = row->effMin();
                 hints.max = row->effMax();
@@ -323,6 +390,14 @@ namespace rpe
                 // opens at its type default (empty line edit, 0, first enum, …).
                 TypeUseScope scope;
                 const QString key = index.data(PinKeyRole).toString();
+                if (auto* box = qobject_cast<QComboBox*>(editor); box && box->property(kPinComboEditor).toBool())
+                {
+                    bool ok = false;
+                    const double d = comboNumber(_values->value(key), &ok);
+                    box->setCurrentIndex(ok ? box->findData(d) : -1); // not in the list: none chosen
+                    box->setProperty("rpeComboOpening", box->currentIndex());
+                    return;
+                }
                 varedit::setEditorData(editor, _values->value(key));
                 varedit::rememberOpeningValue(editor, pinLeafType(_rowAt(index), key, *_values));
             }
@@ -332,6 +407,19 @@ namespace rpe
                 TypeUseScope scope;
                 const QString key = index.data(PinKeyRole).toString();
                 const rttr::type t = pinLeafType(_rowAt(index), key, *_values);
+                if (auto* box = qobject_cast<QComboBox*>(editor); box && box->property(kPinComboEditor).toBool())
+                {
+                    if (box->currentIndex() < 0 || box->currentIndex() == box->property("rpeComboOpening").toInt())
+                    {
+                        return; // nothing chosen, or the value it opened at
+                    }
+                    const rttr::variant v = comboValue(box->currentData().toDouble(), t);
+                    if (v.is_valid())
+                    {
+                        _commit(key, v);
+                    }
+                    return;
+                }
                 rttr::variant edit;
                 {
                     const rttr::variant v = varedit::readEditorData(editor, t);
@@ -918,10 +1006,57 @@ namespace rpe
 
     // ── Pin list file ────────────────────────────────────────────────────────────
 
+    namespace
+    {
+        // "min = 0  max=1" → "min=0 max=1"; "combo=0, 1" → "combo=0,1".
+        QString tightenOptions(QString opts)
+        {
+            for (const QChar sep : { QLatin1Char('='), QLatin1Char(',') })
+            {
+                for (int k = opts.indexOf(sep); k >= 0; k = opts.indexOf(sep, k + 1))
+                {
+                    while (k > 0 && opts[k - 1].isSpace())
+                    {
+                        opts.remove(--k, 1);
+                    }
+                    while (k + 1 < opts.size() && opts[k + 1].isSpace())
+                    {
+                        opts.remove(k + 1, 1);
+                    }
+                }
+            }
+            return opts;
+        }
+
+        // True if every word is key=value: a second column like that is the options.
+        bool looksLikeOptions(const QString& column)
+        {
+            const QStringList words = tightenOptions(column).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            return !words.isEmpty() && std::all_of(words.cbegin(), words.cend(), [](const QString& w) { return w.indexOf(QLatin1Char('=')) > 0; });
+        }
+
+        // "gear[0].load" → "gear.[0].load" (the property-grid path syntax).
+        QString dottedIndexes(const QString& field)
+        {
+            QString out;
+            out.reserve(field.size() + 4);
+            for (int i = 0; i < field.size(); ++i)
+            {
+                if (field[i] == QLatin1Char('[') && i > 0 && field[i - 1] != QLatin1Char('.'))
+                {
+                    out += QLatin1Char('.');
+                }
+                out += field[i];
+            }
+            return out;
+        }
+    } // namespace
+
     PinnedPropertiesWidget::PinList PinnedPropertiesWidget::parsePinList(const QString& text)
     {
         PinList out;
         QString group;
+        QString blockComponent; // from the last "@ Component" line ("" = none)
         const QStringList lines = text.split(QLatin1Char('\n'));
         for (int i = 0; i < lines.size(); ++i)
         {
@@ -960,6 +1095,26 @@ namespace rpe
                 }
                 continue;
             }
+            if (line.startsWith(QLatin1Char('@')))
+            {
+                const QString comp = line.mid(1).trimmed();
+                const bool bad = std::any_of(comp.cbegin(), comp.cend(), [](QChar ch) {
+                    return ch.isSpace() || ch == QLatin1Char('|') || ch == QLatin1Char('.');
+                });
+                if (!bad)
+                {
+                    blockComponent = comp; // a bare "@" ends the block
+                    continue;
+                }
+                PinListEntry e;
+                e.line = i + 1;
+                e.text = line;
+                e.group = group;
+                e.error = tr("not \"@ Component\"");
+                out.entries.append(e);
+                blockComponent.clear(); // its lines would name the wrong component
+                continue;
+            }
             PinListEntry e;
             e.line = i + 1;
             e.text = line;
@@ -967,47 +1122,93 @@ namespace rpe
             const QStringList parts = line.split(QLatin1Char('|'));
             const QString target = parts[0].trimmed();
             const int dot = target.indexOf(QLatin1Char('.'));
-            if (dot > 0)
+            // Under "@ Component" the line names the field; unless its first part is
+            // that component (a line pasted from "Copy line for pin list"). "@ *"
+            // matches any first part, so there every line is a field ("gear.load").
+            const bool anyComponent = std::all_of(blockComponent.cbegin(), blockComponent.cend(), [](QChar ch) {
+                return ch == QLatin1Char('*') || ch == QLatin1Char('?');
+            });
+            if (!blockComponent.isEmpty()
+                && (dot <= 0 || anyComponent || !MirrorChannel::AutoPinRule::matches(blockComponent, target.left(dot).trimmed())))
+            {
+                e.component = blockComponent;
+                e.field = target;
+            }
+            else if (dot > 0)
             {
                 e.component = target.left(dot).trimmed();
                 e.field = target.mid(dot + 1).trimmed();
             }
+            e.field = dottedIndexes(e.field);
             const bool spaces = std::any_of(target.cbegin(), target.cend(), [](QChar ch) { return ch.isSpace(); });
             if (e.component.isEmpty() || e.field.isEmpty() || spaces)
             {
-                e.error = tr("not Component.field");
+                e.error = blockComponent.isEmpty() ? tr("not Component.field") : tr("not a field");
             }
             else if (parts.size() > 3)
             {
                 e.error = tr("too many '|' columns");
             }
-            if (parts.size() > 1)
+            // Two columns: the second is the options if it reads like them.
+            QString optionsColumn;
+            if (parts.size() == 2 && looksLikeOptions(parts[1]))
             {
-                e.name = parts[1].trimmed();
+                optionsColumn = parts[1];
             }
-            if (e.error.isEmpty() && parts.size() > 2)
+            else
+            {
+                if (parts.size() > 1)
+                {
+                    e.name = parts[1].trimmed();
+                }
+                if (parts.size() > 2)
+                {
+                    optionsColumn = parts[2];
+                }
+            }
+            if (e.error.isEmpty() && !optionsColumn.trimmed().isEmpty())
             {
                 // "min=0 max=100" — spaces around '=' allowed, a decimal comma too.
-                QString opts = parts[2];
-                for (int k = opts.indexOf(QLatin1Char('=')); k >= 0; k = opts.indexOf(QLatin1Char('='), k + 1))
-                {
-                    while (k > 0 && opts[k - 1].isSpace())
+                const QString opts = tightenOptions(optionsColumn);
+                const auto number = [](QString value, bool decimalComma, bool* ok) {
+                    if (decimalComma)
                     {
-                        opts.remove(--k, 1);
+                        value.replace(QLatin1Char(','), QLatin1Char('.'));
                     }
-                    while (k + 1 < opts.size() && opts[k + 1].isSpace())
-                    {
-                        opts.remove(k + 1, 1);
-                    }
-                }
+                    return QLocale::c().toDouble(value, ok);
+                };
                 for (const QString& tok : opts.split(QLatin1Char(' '), Qt::SkipEmptyParts))
                 {
                     const int eq = tok.indexOf(QLatin1Char('='));
                     const QString key = eq > 0 ? tok.left(eq).trimmed().toLower() : QString();
-                    QString value = eq > 0 ? tok.mid(eq + 1).trimmed() : QString();
-                    value.replace(QLatin1Char(','), QLatin1Char('.'));
+                    const QString value = eq > 0 ? tok.mid(eq + 1).trimmed() : QString();
+                    if (key == QLatin1String("combo"))
+                    {
+                        // combo=0,1,2: the values, comma-separated (so no decimal comma).
+                        e.combo.clear();
+                        for (const QString& item : value.split(QLatin1Char(','), Qt::KeepEmptyParts))
+                        {
+                            bool ok = false;
+                            const double v = number(item, false, &ok);
+                            if (!ok)
+                            {
+                                e.error = item.isEmpty() ? tr("combo needs values: combo=0,1,2")
+                                                         : tr("can't read \"%1\" in combo (write combo=0,1,2)").arg(item);
+                                break;
+                            }
+                            if (!e.combo.contains(v))
+                            {
+                                e.combo.append(v);
+                            }
+                        }
+                        if (!e.error.isEmpty())
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     bool ok = false;
-                    const double v = QLocale::c().toDouble(value, &ok);
+                    const double v = number(value, true, &ok);
                     if (key.isEmpty() || !ok)
                     {
                         e.error = tr("can't read \"%1\" (write min=0 max=100)").arg(tok.trimmed());
@@ -1025,13 +1226,13 @@ namespace rpe
                     {
                         e.step = v;
                     }
-                    else if (key == QLatin1String("decimals"))
+                    else if (key == QLatin1String("decimals") || key == QLatin1String("precision"))
                     {
                         e.decimals = std::clamp(int(v), 0, 15);
                     }
                     else
                     {
-                        e.error = tr("unknown \"%1\" (min, max, step or decimals)").arg(key);
+                        e.error = tr("unknown \"%1\" (min, max, step, decimals, precision or combo)").arg(key);
                         break;
                     }
                 }
@@ -1039,6 +1240,10 @@ namespace rpe
                 {
                     e.error = tr("min is above max");
                 }
+            }
+            if (!e.error.isEmpty())
+            {
+                e.combo.clear();
             }
             e.valid = e.error.isEmpty();
             out.entries.append(e);
@@ -1349,6 +1554,7 @@ namespace rpe
             r.name.clear();
             r.min = r.max = r.step = std::nullopt;
             r.decimals = std::nullopt;
+            r.combo.clear();
         };
         // Session pins (not the ones waiting for a replacement).
         for (const ManualPin& m : _manual)
@@ -1399,6 +1605,7 @@ namespace rpe
                 it->max = e.max;
                 it->step = e.step;
                 it->decimals = e.decimals;
+                it->combo = e.combo;
             }
         }
 
@@ -1408,7 +1615,8 @@ namespace rpe
             const auto old = _rows.constFind(it.key());
             changed = old == _rows.constEnd() || old->rule != it->rule || old->manualOrder != it->manualOrder
                 || old->entityLabel != it->entityLabel || old->line != it->line || old->group != it->group
-                || old->name != it->name || old->min != it->min || old->max != it->max || old->key.rawId != it->key.rawId;
+                || old->name != it->name || old->min != it->min || old->max != it->max || old->combo != it->combo
+                || old->key.rawId != it->key.rawId;
         }
         {
             TypeUseScope scope;
@@ -1517,6 +1725,22 @@ namespace rpe
                                                    hi ? QString::number(*hi) : QStringLiteral("\u221e"));
                     tip = tr("Out of range (%1)").arg(range) + (tip.isEmpty() ? QString() : QLatin1Char('\n') + tip);
                 }
+            }
+        }
+        if (!row.missing && !row.whole && !row.combo.isEmpty() && fg.style() == Qt::NoBrush)
+        {
+            const rttr::variant v = _lastValues.value(k);
+            bool ok = false;
+            const double d = v.is_valid() ? comboNumber(v, &ok) : 0.0;
+            if (ok && !row.combo.contains(d))
+            {
+                fg = QBrush(QColor(0xE5, 0x48, 0x4D));
+                QStringList values;
+                for (double c : row.combo)
+                {
+                    values << QString::number(c);
+                }
+                tip = tr("Not one of %1").arg(values.join(QStringLiteral(", "))) + (tip.isEmpty() ? QString() : QLatin1Char('\n') + tip);
             }
         }
         item->setForeground(col, fg);

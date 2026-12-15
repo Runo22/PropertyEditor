@@ -99,30 +99,70 @@ FlightData.calibrated_airspeed | Airspeed (kt) | min=0 max=450
 
 [Controls]
 ExtU_ModelA_V_1_12_T.flap_deg  | Flaps | min=-5 max=40 step=0.5
-ExtU_ModelA_V_1_12_T.engine.[0].n1 | Engine #1 N1 | max=105 decimals=1
+ExtU_ModelA_V_1_12_T.engine[0].n1 | Engine #1 N1 | max=105 decimals=1
+```
+
+Most fields of a page usually live in one component. An `@` line names it
+once, and the lines below name only the field:
+
+```
+@ ExtU_ModelA_*_T
+
+[Inputs]
+master_switch | combo=0,1
+sensor_noise  | min=-1e4 max=1e4 step=0.1 precision=1
+friction_pct  | Friction | min=0 max=1
+enabledFlags
+enabledFlags[0] | Hinge | combo=0,1
 ```
 
 A line is up to three columns separated by `|`:
 
 | Column | |
 |---|---|
-| `Component.field` | the component is the text before the first `.`; the field is the rest, in property-grid path syntax (`gear.[0].load`). The leaf name (`FlightData`) is normally enough; a scoped name uses `::` (`sim::FlightData.altitude`); `*` and `?` wildcards; case-insensitive |
+| `Component.field` | the component is the text before the first `.`; the field is the rest, in property-grid path syntax (`gear.[0].load`; `gear[0].load` reads the same). The leaf name (`FlightData`) is normally enough; a scoped name uses `::` (`sim::FlightData.altitude`); `*` and `?` wildcards; case-insensitive. Under an `@` line: only the field |
 | display name | optional: shown instead of the field name (or its RTTR `Label`) |
-| limits | optional: `min=` `max=` `step=` `decimals=`, separated by spaces. The cell's editor keeps to them, and a live value outside `min`/`max` shows red. Spaces around `=` and a decimal comma (`min=-0,5`) are fine |
+| options | optional, separated by spaces: `min=` `max=` `step=` `decimals=` (`precision=` is the same) and `combo=0,1,2`. Spaces around `=` and a decimal comma (`min=-0,5`) are fine |
+
+With **two** columns, the second is the options when every word in it is
+`key=value` (`field | min=0 max=1`), else the name. With three, the second is
+always the name (`field | a=b |` keeps `a=b` as a name).
+
+| Option | |
+|---|---|
+| `min` `max` | the editor keeps to them; a live value outside shows **red**, with the range in the tooltip |
+| `step` `decimals` / `precision` | the spin box's step and decimals |
+| `combo=0,1,2` | the editor is a list of these values (double-click, choose: it's written). Numbers only; a value that isn't one of them shows red ("Not one of 0, 1, 2") and opens with none chosen. Works on numbers, `bool` (0 / 1 = false / true) and enums (their integer). The comma separates the values, so there is no decimal comma here: `combo=0.5,1` |
 
 | Other lines | |
 |---|---|
+| `@ Component` | the component of the lines below, up to the next `@` line (a `[Title]` doesn't end it). `*` / `?` work: `@ ExtU_ModelA_*_T` follows every model version. A bare `@` ends it |
 | `[Title]` | starts a group |
 | `#` | a comment: at the start of a line, or after a space and followed by a space — so `Engine #1` stays a name |
 | blank lines | ignored |
+
+Under an `@` line:
+
+- a dotted line is a nested field (`gear.load`), *unless* its first part
+  matches the `@` component: `ExtU_ModelA_V_1_12_T.flap_deg`, pasted from
+  *Copy line for pin list*, keeps its own component. A pasted line of
+  **another** component is read as a field and reported as not found: put it
+  above the `@`, or after a bare `@`;
+- under `@ *` every line is a field (`*` matches any first part);
+- a malformed `@` line (a space, `|` or `.` in it) is reported and ends the
+  block, so its lines are reported too rather than read with the wrong
+  component.
 
 Where the file says nothing, the property's RTTR hints are used
 (`rpe::hint::Label`, `Min`, `Max`, `Step`, `Decimals`; see
 [editor-hints](editor-hints.md)). The file wins.
 
 A malformed line (not `Component.field`, an unknown option, a number that
-isn't one, `min` above `max`, more than three columns) shows nothing and is
-reported in the footer with the reason.
+isn't one, `min` above `max`, an empty `combo=`, more than three columns)
+shows nothing and is reported in the footer with the reason.
+
+**From a TOML filter file:** `tools/toml2pins/toml2pins.py` converts the old
+`[[filters]]` layout once (see its README).
 
 **Which entities.** A line shows the field on **every** entity that has a
 matching component whose type has that field (prefabs are skipped):
@@ -204,6 +244,8 @@ same state as a `QByteArray` (JSON).
   property's **declared** type, so a pin is editable the moment it's created.
   The edit is applied sim-side, addressed to that row's entity + component
   (with `ecs_modified_id`, so observers fire).
+- **combo=…** lines open a list of their values instead; choosing one writes
+  it at once (choosing the value it opened at writes nothing).
 - **Read-only** leaves (no setter, `ReadOnly` hint, locked type — see
   [editor-hints](editor-hints.md#read-only-values)) never open an editor here
   either; they show the same faint lock and the reason in the tooltip.

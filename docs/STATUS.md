@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-10 (pin list redesign implemented, steps 1–7)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-15 (pin list format: `@` blocks, combo=, nameless options; TOML converter)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -100,11 +100,39 @@ unmodified `master` behaves the same):
 - The offscreen platform needs `QT_QPA_FONTDIR=C:/Windows/Fonts` for text in
   screenshots.
 
+## Done: pin list format additions (2026-12-15, branch `claude/busy-lamport-n94tkn`)
+
+Asked for by the user after converting their TOML filter files: most fields of a
+page are in one component, every line needed a name to reach the limits, and
+`combobox` values should be a list.
+- `@ Component` line: the component of the lines below, up to the next `@`
+  (`[Title]` doesn't end it; wildcards work; a bare `@` ends it). Under it a
+  line names only the field; a line whose first part matches the `@` pattern
+  (pasted from "Copy line for pin list") keeps its component; under `@ *` every
+  line is a field. A malformed `@` is reported and ends the block.
+- Two columns: the second is the options when every word is `key=value`.
+- `precision=` = `decimals=`; `combo=0,1,2` (numbers only, comma-separated, no
+  decimal comma there): the cell editor is a QComboBox of those values (popup
+  opens at once, choosing commits), a live value not in the list shows red
+  ("Not one of …"). Works on arithmetic, bool (0/1) and enums (their integer).
+- `field[0]` reads as `field.[0]` (pin list parser only).
+- `tools/toml2pins/toml2pins.py` (+ Turkish README, unittest): one-time
+  conversion of the old `[[filters]]` TOML; warns about everything it can't
+  carry over; `--fix-arrays` renames mistyped array names (similar, never the
+  same index). `rpe_auto_pin_test` parses its sample output with the real
+  parser (`RPE_SOURCE_DIR` compile definition).
+- `rpe_pinned_shot` now uses `@` and a combo row and writes `<prefix>_combo.png`.
+- Linux (GCC 13, Qt 5.15.13): 80/80; `python -m unittest discover -s tools/toml2pins/test` OK.
+- Considered and dropped: reading TOML or YAML directly (Notepad users, a new
+  dependency, the TOML has no component either); a `rpe_pinlist_check` CLI for
+  VS Code (the widget's footer already reports errors on save).
+
 ## Open / waiting on the user
 
 1. **Try the pin list in the real app** (Windows): the host passes its file
    through `Settings::pinListFile`; check a plugin swap with file rows and
-   session pins. (The old "auto-pin rules gone after restart" report is moot:
+   session pins; convert the real TOML files with `toml2pins.py`. Merge
+   `claude/busy-lamport-n94tkn` into `master` once the user is happy. (The old "auto-pin rules gone after restart" report is moot:
    the rules are the file now.)
 2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
    real app shows "double" too.

@@ -93,13 +93,14 @@ namespace rpe
             QString name;      // display name ("" = the field / its RTTR label)
             std::optional<double> min, max, step; // editor limits; out of range shows red
             std::optional<int> decimals;
+            QVector<double> combo; // combo=…: the values the editor offers ("" = none)
             QString error;      // what's wrong with the line ("" = nothing)
             bool valid = false; // error.isEmpty()
             bool operator==(const PinListEntry& o) const
             {
                 return line == o.line && text == o.text && group == o.group && component == o.component
                     && field == o.field && name == o.name && min == o.min && max == o.max && step == o.step
-                    && decimals == o.decimals && error == o.error && valid == o.valid;
+                    && decimals == o.decimals && combo == o.combo && error == o.error && valid == o.valid;
             }
         };
         struct PinList
@@ -133,12 +134,22 @@ namespace rpe
         //     Component.field  a field to show, on every entity that has it. The
         //                      component is the text before the first '.' (a scoped
         //                      name uses "::": sim::FlightData.altitude); the field is
-        //                      the rest, in property-grid path syntax (gear.[0].load).
-        //                      '*' / '?' work in the component.
+        //                      the rest, in property-grid path syntax (gear.[0].load;
+        //                      gear[0].load is read the same). '*' / '?' work in the
+        //                      component.
         //     Display name     optional: shown instead of the field name.
-        //     min= max=        optional, also step= decimals=: the editor's limits;
-        //                      a live value outside min/max shows red. A decimal
-        //                      comma works too (min=-0,5).
+        //     min= max=        optional, also step= decimals= (or precision=) and
+        //                      combo=0,1,2: the editor's limits; a live value outside
+        //                      min/max, or not one of the combo's, shows red. A
+        //                      decimal comma works too (min=-0,5), except in combo.
+        //                      With two columns, the second is the options when every
+        //                      word in it is key=value ("field | min=0"), else the name.
+        //   @ Component        the component of the lines below it, up to the next
+        //                      "@" line ('*' / '?' work): they then name only the
+        //                      field ("altitude", "gear.load"). A line whose first
+        //                      part matches the component ("Comp.field", as "Copy
+        //                      line for pin list" gives it) still reads as before. A
+        //                      bare "@" ends it.
         //   [Title]            starts a group
         //   # ...              a comment: at the start of a line, or after a space
         //                      and followed by a space ("Engine #1" is a name).
@@ -267,6 +278,7 @@ namespace rpe
             QString name;
             std::optional<double> min, max, step;
             std::optional<int> decimals;
+            QVector<double> combo; // combo=…: the editor is a list of these values
             QString label() const; // what the Property column shows
             std::optional<double> effMin() const
             {

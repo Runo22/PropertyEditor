@@ -1,0 +1,21 @@
+# A filter file in the old TOML layout (generic names).
+[[filters]]
+title = "Panel Inputs"
+[filters.filter]
+master_switch = { combobox = [ 0.0, 1.0 ] }
+sensor_noise = { range = { min = -1e4, max = 1e4, step = 0.1, precision = 1 } }
+track_angle_deg = { range = { min = -1000.0, max = 1000.0, precision = 0 } }
+button_state = { combobox = [ 0.0, 1.0 ] }
+
+[[filters]]
+title = "Panel Failures"
+[filters.filter]
+fault_flag = { combobox = [0.0, 1.0] }
+stuck_pos_deg = { range = { min = -24.0, max = 24.0, step = 0.001, precision = 3 } }
+failure_mode = { combobox = [ 0.0, 1.0, 2.0, 3.0 ] }
+friction_pct = { alias = "Friction", range = { min = 0.0, max = 1.0, step = 0.1, precision = 1 } }
+enabledFlags = {}
+"enabledFlags[0]" = { alias = "hinge_enabled", combobox = [ 0.0, 1.0 ] }
+"enabeldFlags[1]" = { alias = "brake_enabled", combobox = [ 0.0, 1.0 ] }
+"enabledFlag[2]" = { alias = "ground", combobox = [ 0.0, 1.0 ] }
+"enabledFlags[3]" = { alias = "condition", combobox = [ 1.0, 2.0, 3.0 ] }

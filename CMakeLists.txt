@@ -222,6 +222,8 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_auto_pin_test test/auto_pin_test.cpp)
     target_link_libraries(rpe_auto_pin_test PRIVATE rpe_gui)
+    # Reads tools/toml2pins/test/sample_expected.txt: the converter's output parses.
+    target_compile_definitions(rpe_auto_pin_test PRIVATE RPE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_executable(rpe_array_ops_test test/array_ops_test.cpp)
     target_link_libraries(rpe_array_ops_test PRIVATE rpe_gui)
