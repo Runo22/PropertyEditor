@@ -152,6 +152,9 @@ The user wants rpe's messages in their own spdlog-based logger. See
   handler replaced mid-call, a plugin sharing the handler, the mirror's warning
   from the simulation thread, every pin list case (transient delete during a
   save, ten quick saves, cap, startup before entities), settings save failure.
+- Linux (GCC 13): 81/81. `rpe_log_test` clean under ThreadSanitizer;
+  `rpe_log_test`, `rpe_auto_pin_test`, `rpe_pinned_test` clean under
+  ASan+UBSan. Not built on Windows yet.
 - The user fast-forwards `logger` onto `master` locally.
 
 ## Open / waiting on the user
