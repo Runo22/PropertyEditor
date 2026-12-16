@@ -475,6 +475,7 @@ static void testBrowser(bool mirrorMode)
     rpe::EcsMirror mirror;
     rpe::EntityComponentBrowser browser;
     rpe::PinnedPropertiesWidget pins;
+    pins.show(); // as in a dock: a widget never shown polls slowly
     if (mirrorMode)
     {
         mirror.attach(&world);

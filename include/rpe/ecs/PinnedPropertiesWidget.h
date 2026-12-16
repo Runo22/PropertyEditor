@@ -397,6 +397,7 @@ namespace rpe
         QVector<MirrorChannel::AutoPinRule> _familyRules; // session pins: who has the component
         quint64 _rulesGeneration = 0; // of the rule list sent last
         bool _targetsPending = false; // the producer hasn't answered the last rule list yet
+        mutable QSet<QString> _lastNotFoundRules; // its last answer: rules no entity had
         QVector<MirrorChannel::AutoPinTarget> _autoTargets;               // the file's
         QHash<int, QVector<MirrorChannel::AutoPinTarget>> _familyTargets; // by family rule
 

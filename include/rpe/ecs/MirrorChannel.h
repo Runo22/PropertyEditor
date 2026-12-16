@@ -238,9 +238,13 @@ namespace rpe
             // values are mirrored, and it doesn't take targets away from other rules.
             // Used to know which entities have a component (session pins).
             bool watchOnly = false;
+            // decimals= / precision= of the pin list: a float/double value is sent
+            // again when it changes at that many decimals (-1: the display's own).
+            int decimals = -1;
             bool operator==(const AutoPinRule& o) const
             {
-                return component == o.component && field == o.field && entity == o.entity && watchOnly == o.watchOnly;
+                return component == o.component && field == o.field && entity == o.entity && watchOnly == o.watchOnly
+                    && decimals == o.decimals;
             }
             bool operator!=(const AutoPinRule& o) const
             {
@@ -427,6 +431,7 @@ namespace rpe
             std::vector<EditRequest> edits;                      // drained
             std::vector<StructuralEdit> structurals;              // drained
             QVector<PinKey> pins;                                 // current pin set
+            bool pinsChanged = false; // setPins since the last intent → resend the values
             QVector<AutoPinRule> autoPins;                        // current auto-pin rules
             bool autoPinsChanged = false; // setAutoPins since the last intent → resolve + publish now
             quint64 autoPinsGeneration = 0;
@@ -470,6 +475,7 @@ namespace rpe
         std::vector<EditRequest> _edits;
         std::vector<StructuralEdit> _structurals;
         QVector<PinKey> _pins;
+        bool _pinsChanged = false;
         QVector<AutoPinRule> _autoPins;
         bool _autoPinsChanged = false;
         quint64 _autoPinsGeneration = 0;

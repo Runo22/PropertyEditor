@@ -308,6 +308,7 @@ static void testGridMenu()
     mirror.attach(&world);
     rpe::EntityComponentBrowser browser;
     rpe::PinnedPropertiesWidget pins;
+    pins.show(); // as in a dock: a widget never shown polls slowly
     browser.setMirror(&mirror);
     browser.setPinnedPropertiesWidget(&pins);
     browser.resize(800, 700);

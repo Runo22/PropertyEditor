@@ -31,7 +31,7 @@ namespace rpe
         // anything smaller than the last shown digit collapses to "0" (not "2.5e-05",
         // not "-0"). Values >= 1e15 are the one exception — printing them fixed-point
         // would be an unreadable 15+ digit run, so they fall back to compact form.
-        QString formatFloating(double v)
+        QString formatFloating(double v, int decimals)
         {
             if (std::isnan(v) || std::isinf(v))
             {
@@ -43,7 +43,7 @@ namespace rpe
             {
                 return QString::number(v, 'g', 8);
             }
-            QString s = QString::number(v, 'f', g_floatDecimals.load(std::memory_order_relaxed));
+            QString s = QString::number(v, 'f', decimals);
             if (s.contains(QLatin1Char('.')))
             {
                 while (s.endsWith(QLatin1Char('0')))
@@ -414,11 +414,11 @@ namespace rpe
         }
         if (t == rttr::type::get<float>())
         {
-            return formatFloating(static_cast<double>(v.get_value<float>()));
+            return formatFloating(static_cast<double>(v.get_value<float>()), floatDecimals());
         }
         if (t == rttr::type::get<double>())
         {
-            return formatFloating(v.get_value<double>());
+            return formatFloating(v.get_value<double>(), floatDecimals());
         }
         if (t == rttr::type::get<std::string>())
         {
@@ -648,6 +648,11 @@ namespace rpe
             out += QLatin1Char('}');
         }
     } // namespace
+
+    QString TypeRenderer::floatingText(double v, int decimals)
+    {
+        return formatFloating(v, std::clamp(decimals, 0, 15));
+    }
 
     QString TypeRenderer::summaryString(const rttr::variant& v, int maxChars)
     {

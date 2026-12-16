@@ -825,10 +825,12 @@ static void testBlocksAndCombo()
         QTreeWidgetItem* r = rowUnder(entityItem(env.tree, "Panel_1"), "Panel.mode");
         return r && r->foreground(1).style() == Qt::NoBrush;
     }));
-    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.sw"), 1, &opened);
+    const QStringList swItems = choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.sw"), 1, &opened);
     check("a bool: 0/1 is false/true, opened at false", opened == 0 && panel.get<Panel>().sw);
-    choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.fault"), 1);
+    check("...listed as the cell shows it", swItems == QStringList({ rpe::TypeRenderer::toDisplayString(false), rpe::TypeRenderer::toDisplayString(true) }));
+    const QStringList faultItems = choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.fault"), 1);
     check("an enum: its number", panel.get<Panel>().fault == Fault::Left);
+    check("...listed by name", faultItems == QStringList({ "None", "Left" }));
     choose(rowUnder(entityItem(env.tree, "Panel_1"), "Panel.level"), 0);
     check("a double: 0.5", panel.get<Panel>().level == 0.5);
     QTreeWidgetItem* gain = rowUnder(entityItem(env.tree, "Panel_1"), "Panel.gain");
@@ -945,6 +947,77 @@ static void testPinsAndEditing()
     env.pump(2);
     check("...and the edit reaches that entity only",
           jet2.get<FlightData>().calibrated_airspeed == 222.0 && jet1.get<FlightData>().calibrated_airspeed == 100.0);
+}
+
+// Fixes from a review: values that must come back, edits, the footer, the parser.
+static void testReviewFixes()
+{
+    printf("\n-- review fixes --\n");
+    {
+        Widget::PinList l = Widget::parsePinList("FlightData.altitude | Alt | min=0\tmax=10\nFlightData.mode | M | decimals=1e20\nFlightData.x | X | min=nan\n");
+        check("a tab between options", l.entries.size() == 3 && l.entries[0].valid && l.entries[0].max && *l.entries[0].max == 10.0);
+        check("decimals=1e20: clamped to 15", l.entries[1].valid && l.entries[1].decimals == 15);
+        check("min=nan: malformed", !l.entries[2].valid);
+    }
+
+    Env env;
+    rpe::TypeBridge::registerTypes<FlightData>();
+    auto jet = env.world.entity("Jet_1").set<FlightData>({ 100.0, 5000.0, 0 });
+    env.setList("FlightData.altitude\nNoSuch.field\n");
+    check("a value shows", env.waitFor([&] { return env.value("Jet_1", "FlightData.altitude") == shown(5000.0); }));
+
+    // precision= : shown with that many decimals, and sent again when it changes
+    // at that precision (the display's own 3 decimals wouldn't see it).
+    jet.set<FlightData>({ 1.234561, 5000.0, 0 });
+    env.setList("FlightData.altitude\nNoSuch.field\nFlightData.calibrated_airspeed | Speed | precision=5\n");
+    check("precision=5: five decimals",
+          env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == "1.23456"; }));
+    jet.set<FlightData>({ 1.234581, 5000.0, 0 });
+    check("...and a change in the 5th decimal comes",
+          env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == "1.23458"; }));
+    env.setList("FlightData.altitude\nNoSuch.field\n");
+    env.pump(3);
+
+    // The line removed and put back before the simulation ran again: the same
+    // targets as before, the value unchanged — it must still be sent again.
+    writeFile(env.list, "NoSuch.field\n");
+    env.w.reloadPinList();
+    env.w.pollNow();
+    writeFile(env.list, "FlightData.altitude\nNoSuch.field\n");
+    env.w.reloadPinList();
+    check("a line removed and put back between frames: its value comes back (not \"…\")",
+          env.waitFor([&] { return env.value("Jet_1", "FlightData.altitude") == shown(5000.0); }));
+
+    // The channel set again (the host wiring it twice).
+    env.w.setChannel(env.mirror.channel());
+    check("the channel set again: the value comes back",
+          env.waitFor([&] { return env.value("Jet_1", "FlightData.altitude") == shown(5000.0); }));
+
+    // The footer keeps "not found" while the producer hasn't answered new rules.
+    check("the footer says what isn't there", env.waitFor([&] { return env.footerText() == "1 line not found"; }));
+    env.w.pin(jet.id(), "Jet_1", "FlightData", "mode"); // sends the rules again
+    env.w.pollNow();
+    check("...and keeps saying it while the rules are on their way", env.footerText() == "1 line not found");
+    env.w.clearPins();
+    env.pump(3);
+
+    // A value that arrives while the cell's editor is open shows when it closes.
+    QTreeWidgetItem* row = rowUnder(entityItem(env.tree, "Jet_1"), "FlightData.altitude");
+    auto* d = pintest::delegate(env.tree);
+    const QModelIndex idx = pintest::index(env.tree, row);
+    QStyleOptionViewItem opt;
+    QWidget* ed = row ? d->createEditor(env.tree->viewport(), opt, idx) : nullptr;
+    check("an editor opens", ed != nullptr);
+    if (ed)
+    {
+        d->setEditorData(ed, idx);
+        jet.set<FlightData>({ 100.0, 7000.0, 0 });
+        env.pump(5);
+        check("...the cell isn't touched while it's open", row->text(1) == shown(5000.0));
+        emit d->closeEditor(ed); // closed without a change (Esc)
+        delete ed;
+        check("...closed: the value that came meanwhile shows", row->text(1) == shown(7000.0));
+    }
 }
 
 // ── 6. Side by side, filter, column split ───────────────────────────────────────
@@ -1325,6 +1398,7 @@ int main(int argc, char** argv)
     testSettingsStores(dir.path());
     testGridMenu();
     testMany();
+    testReviewFixes();
 
     printf(g_fails ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", g_fails);
     return g_fails ? 1 : 0;

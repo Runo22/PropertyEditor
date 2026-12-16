@@ -167,6 +167,30 @@ The user wants rpe's messages in their own spdlog-based logger. See
   `rpe_editor_unload_test` (rpe_gui inside a module that really unloads; on
   Linux that needs `-fno-gnu-unique` and exporting only the test's functions)
   crashes without the fix.
+- Pinned properties after the user tried it: one-line pin list log, trace for
+  lines no entity has, nothing logged while hidden (the change logged when
+  shown); dim footer for "not found", "N malformed lines" apart; the "more"
+  button's dots drawn; "…" (no value yet) dimmed with a tooltip; elided
+  values whole in the tooltip; hidden widgets poll at 4 Hz (pinned properties
+  and browser; a pinned widget never shown too).
+- Review fixes (an agent's read-only review, each verified, regression tests
+  in `testReviewFixes` / `rpe_log_test`): the producer resends values after
+  any setPins / setAutoPins (a row made again stayed "…" forever); a value that
+  arrives during an edit shows when the editor closes; a refused pin edit is
+  echoed back; orphan values kept until their row comes; watch-only rules
+  don't count toward the 2000-target cap (and the cap is warned once); tabs
+  between options; nan/inf rejected; `decimals=` shown in the cell and used for
+  the producer's dedup (`AutoPinRule::decimals`, `TypeRenderer::floatingText`);
+  combo items labelled as the cell shows them (enum names); the footer keeps
+  "not found" while the rules are on their way; tooltip capped at 25 lines;
+  file watcher no longer postpones the reload while a folder stays busy;
+  another file with the same content updates footer and log.
+- Not done from that review (perf, bigger): the sim-thread pin loop formats a
+  key and a string per watched pin per pump (cache per watched set, compare
+  raw values first); `_resolveAutoPins` redoes the name matching every 250 ms
+  (cache rule → components); the producer still mirrors pins while the widget
+  is hidden (a channel pause flag); any target change rebuilds the whole tree
+  (selection lost).
 - Linux (GCC 13): 83/83. `rpe_log_test` clean under ThreadSanitizer;
   `rpe_log_test`, `rpe_log_unload_test`, `rpe_auto_pin_test`, `rpe_pinned_test`
   clean under ASan+UBSan (LSan: only Qt's offscreen plugin). Not built on Windows yet.

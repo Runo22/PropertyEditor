@@ -80,15 +80,21 @@ Long names are shortened **from the left** (`…_1_12_FCS_16_1_T`) so the
 distinguishing tail stays visible. The property column is resizable; its share
 of the width is remembered (per view).
 
-A footer under the list reads **"N lines not found"** when lines show nothing
-(a typo, a component no entity has, a field the component doesn't have, or a
-line that can't be read); its tooltip lists the line numbers, text and, for a
-malformed line, what's wrong. It reads **"Pin list file not found"** when the
-file can't be read, and "N session pins waiting for their entity" (see below).
+A footer under the list reads **"N malformed lines"** (a line that can't be
+read) and **"Pin list file not found"** in the normal text colour: those need
+fixing. **"N lines not found"** (a typo, a component no entity has now, a field
+the component doesn't have) and "N session pins waiting for their entity" (see
+below) are dimmed: with entities coming and going they are often there. The
+tooltip lists the lines (at most 25) with, for a malformed line, what's wrong.
 The same problems go to the log (`rpe.pinlist`, see [logging](logging.md)):
 an unreadable file and malformed lines as warnings, once each time they
-change; lines that show nothing only at debug level. `pinListFileOk()` tells
+change; lines that show nothing only at trace level. `pinListFileOk()` tells
 whether the file can be read.
+
+A value cell shows **"…"** (dimmed, "No value yet" in its tooltip) until the
+simulation sends the first value, and **"—"** while the field isn't there (an
+index past the end). A value cut short by a narrow column shows whole in its
+tooltip.
 
 ## The pin list file
 
@@ -126,7 +132,7 @@ A line is up to three columns separated by `|`:
 |---|---|
 | `Component.field` | the component is the text before the first `.`; the field is the rest, in property-grid path syntax (`gear.[0].load`; `gear[0].load` reads the same). The leaf name (`FlightData`) is normally enough; a scoped name uses `::` (`sim::FlightData.altitude`); `*` and `?` wildcards; case-insensitive. Under an `@` line: only the field |
 | display name | optional: shown instead of the field name (or its RTTR `Label`) |
-| options | optional, separated by spaces: `min=` `max=` `step=` `decimals=` (`precision=` is the same) and `combo=0,1,2`. Spaces around `=` and a decimal comma (`min=-0,5`) are fine |
+| options | optional, separated by spaces (or tabs): `min=` `max=` `step=` `decimals=` (`precision=` is the same) and `combo=0,1,2`. Spaces around `=` and a decimal comma (`min=-0,5`) are fine |
 
 With **two** columns, the second is the options when every word in it is
 `key=value` (`field | min=0 max=1`), else the name. With three, the second is
@@ -135,8 +141,8 @@ always the name (`field | a=b |` keeps `a=b` as a name).
 | Option | |
 |---|---|
 | `min` `max` | the editor keeps to them; a live value outside shows **red**, with the range in the tooltip |
-| `step` `decimals` / `precision` | the spin box's step and decimals |
-| `combo=0,1,2` | the editor is a list of these values (double-click, choose: it's written). Numbers only; a value that isn't one of them shows red ("Not one of 0, 1, 2") and opens with none chosen. Works on numbers, `bool` (0 / 1 = false / true) and enums (their integer). The comma separates the values, so there is no decimal comma here: `combo=0.5,1` |
+| `step` `decimals` / `precision` | the spin box's step and decimals; `decimals` also how many the cell shows for a float / double (trailing zeros dropped), and a change at that precision is sent even past the display's usual 3 |
+| `combo=0,1,2` | the editor is a list of these values (double-click, choose: it's written). Numbers only; a value that isn't one of them shows red ("Not one of 0, 1, 2") and opens with none chosen. Works on numbers, `bool` (0 / 1 = false / true) and enums (their integer); the list shows them as the cell does (`false`, an enum's name). The comma separates the values, so there is no decimal comma here: `combo=0.5,1` |
 
 | Other lines | |
 |---|---|

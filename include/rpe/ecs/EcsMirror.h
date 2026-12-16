@@ -387,6 +387,7 @@ namespace rpe
         QPair<int, uint64_t> _autoCompsState { -2, 0 }; // (component count, bridge generation)
         std::chrono::steady_clock::time_point _autoNext {};
         QVector<MirrorChannel::AutoPinTarget> _resolveAutoPins(const flecs::world& world);
+        bool _autoPinsCapped = false; // the last resolve hit the target cap (warned once)
 
         // Per-pump hot-path caches (sim thread): RTTR types are resolved once per
         // listing rebuild (parallel to _selComps/_selCompIds — resolveByName takes a

@@ -174,6 +174,7 @@ namespace rpe
     {
         std::lock_guard<std::mutex> lk(_m);
         _pins = pins;
+        _pinsChanged = true;
     }
 
     void MirrorChannel::queuePinEdit(const PinKey& key, rttr::variant value)
@@ -403,6 +404,8 @@ namespace rpe
         in.edits.swap(_edits);
         in.structurals.swap(_structurals);
         in.pins = _pins;
+        in.pinsChanged = _pinsChanged;
+        _pinsChanged = false;
         in.autoPins = _autoPins;
         in.autoPinsChanged = _autoPinsChanged;
         in.autoPinsGeneration = _autoPinsGeneration;

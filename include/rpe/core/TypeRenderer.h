@@ -41,6 +41,8 @@ namespace rpe
         // (e.g. 2.5e-05 → "0", 0.5 → "0.5", 1.2345 → "1.234" at the default).
         static void setFloatDecimals(int decimals);
         static int floatDecimals();
+        // A float/double as above, with `decimals` digits (0–15) instead.
+        static QString floatingText(double v, int decimals);
 
         // True if the type should expand into child rows (struct or sequence).
         static bool isExpandable(rttr::type t);

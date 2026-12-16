@@ -84,19 +84,18 @@ runtime thread creates the mirror, so the mirror's first messages reach it.
 
 | Category | Level | When |
 |---|---|---|
-| `rpe.pinlist` | Info | the pin list file in use: when it's set or another is chosen; "no pin list file" when it's taken away |
-| | Info | `pins.txt: 12 lines read` when the content changed (also when it can be read again) |
-| | Warning | `can't read the pin list file …` once when it becomes unreadable (missing, locked); Info `… can be read again` when it's back |
-| | Warning | `pins.txt: 12 lines read, 2 malformed` and one `pins.txt:7: <line> (<reason>)` per malformed line, at most 20 (then `…and N more malformed`) — when the content changed |
-| | Debug | `pins.txt:9: <line> shows nothing (no entity has it now)` for a line that became unmatched |
-| `rpe.mirror` | Warning | a required component not found / ambiguous; a prefab group tag not found / on no prefab; a pair that couldn't be added. Each once per name, not per frame |
+| `rpe.pinlist` | Info | one line: `pin list file C:\…\pins.txt: 12 lines read` when a file is set or another chosen; `pins.txt: 12 lines read` when the host's file changed (another file: its whole path); "no pin list file" when it's taken away |
+| | Warning | `can't read the pin list file C:\…\pins.txt: …` once when it becomes unreadable (missing, locked); Info `the pin list file can be read again: C:\…\pins.txt: 12 lines read` when it's back |
+| | Warning | the same line with `, 2 malformed (they show nothing)`, then one `pins.txt:7: <line> (<reason>)` per malformed line, at most 20 (then `…and N more malformed`) — when the content changed |
+| | Trace | `pins.txt:9: <line> shows nothing (no entity has it now)` for a line that became unmatched |
+| `rpe.mirror` | Warning | a required component not found / ambiguous; a prefab group tag not found / on no prefab; a pair that couldn't be added. Each once per name, not per frame. Also once when the pin list matches more than 2000 fields (the lines after that show nothing) |
 | `rpe.browser` | Warning | a pair the browser couldn't add |
 | `rpe.settings` | Warning | `PinnedPropertiesWidget could not save its settings to …`, once per widget |
 
-**Why a line that shows nothing is only Debug:** at startup, before the
-simulation has made its entities, every line shows nothing; the same while one
-aircraft is swapped for another. As a warning that would be a false alarm every
-time. The footer still shows it.
+**Why a line that shows nothing is only Trace:** at startup, before the
+simulation has made its entities, every line shows nothing; the same while
+entities come and go. As a warning that would be a false alarm every time. The
+footer still shows it, dimmed.
 
 **When the pin list is logged.** Its state (file, readable, content, lines
 that show nothing) is logged once it has stayed the same for 1 second, and
@@ -104,6 +103,9 @@ only what changed since the last time:
 
 - a file an editor removes and writes again while saving logs nothing;
 - ten quick saves log only where the file ended up;
-- reloads, the 250 ms re-checks and frames log nothing while nothing changed.
+- reloads, the 250 ms re-checks and frames log nothing while nothing changed;
+- nothing while the widget is hidden (a closed dock, another tab): when it's
+  shown, what changed since the last time — nothing if it's back where it was,
+  so opening and closing the dock logs nothing.
 
 `PinnedPropertiesWidget::pinListFileOk()` gives the readable state directly.

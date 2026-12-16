@@ -14,6 +14,8 @@
 #include "rpe/gui/PropertyModel.h" // Q_DECLARE_METATYPE(rttr::variant)
 #include "rpe/gui/VariantEditorFactory.h"
 
+#include <rttr/enumeration.h>
+
 #include <QAbstractItemDelegate>
 #include <QApplication>
 #include <QClipboard>
@@ -28,6 +30,7 @@
 #include <QFileSystemWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -44,6 +47,7 @@
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QTimer>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
@@ -93,6 +97,31 @@ namespace rpe
                              const QHash<QString, rttr::variant>& values)
         {
             return !row.missing && row.text == placeholderText() && !values.contains(key);
+        }
+
+        // A value's text: the producer's (made on the simulation thread), else made
+        // here; a floating-point value with the pin list file's decimals= / precision=
+        // in that many decimals (trailing zeros dropped, like everywhere else).
+        QString valueText(const PinnedPropertiesWidget::Row& row, const rttr::variant& value, const QString& made)
+        {
+            if (row.decimals && !row.whole && value.is_valid())
+            {
+                const rttr::type t = TypeRenderer::rawType(value.get_type());
+                if (t == rttr::type::get<double>() || t == rttr::type::get<float>())
+                {
+                    bool ok = false;
+                    const double d = value.to_double(&ok);
+                    if (ok)
+                    {
+                        return TypeRenderer::floatingText(d, *row.decimals);
+                    }
+                }
+            }
+            if (!made.isEmpty())
+            {
+                return made;
+            }
+            return row.whole ? TypeRenderer::summaryString(value) : TypeRenderer::toDisplayString(value);
         }
 
         QColor mix(const QColor& a, const QColor& b, double t)
@@ -384,7 +413,24 @@ namespace rpe
                     box->setProperty(kPinComboEditor, true);
                     for (double v : row->combo)
                     {
-                        box->addItem(QString::number(v), v);
+                        // As the cell shows it: an enum's name, true / false, a number.
+                        QString label;
+                        if (t.is_enumeration())
+                        {
+                            for (const rttr::variant& ev : t.get_enumeration().get_values())
+                            {
+                                if (TypeRenderer::enumBits(ev) == static_cast<qint64>(v))
+                                {
+                                    label = TypeRenderer::toDisplayString(ev);
+                                    break;
+                                }
+                            }
+                        }
+                        else if (const rttr::variant cv = comboValue(v, t); cv.is_valid())
+                        {
+                            label = TypeRenderer::toDisplayString(cv);
+                        }
+                        box->addItem(label.isEmpty() ? QString::number(v) : label, v);
                     }
                     _arm(key);
                     auto* self = const_cast<PinCellDelegate*>(this);
@@ -464,6 +510,24 @@ namespace rpe
             void updateEditorGeometry(QWidget* editor, const QStyleOptionViewItem& option, const QModelIndex&) const override
             {
                 editor->setGeometry(option.rect);
+            }
+
+            // A value cut short by a narrow column: the whole value in the tooltip.
+            bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
+                           const QModelIndex& index) override
+            {
+                if (event && event->type() == QEvent::ToolTip && index.column() > 0)
+                {
+                    const QString text = index.data(Qt::DisplayRole).toString();
+                    const int room = option.rect.width() - 2 * (view->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, view) + 1);
+                    if (!text.isEmpty() && option.fontMetrics.horizontalAdvance(text) > room)
+                    {
+                        const QString tip = index.data(Qt::ToolTipRole).toString();
+                        QToolTip::showText(event->globalPos(), tip.isEmpty() ? text : text + QLatin1Char('\n') + tip, view);
+                        return true;
+                    }
+                }
+                return QStyledItemDelegate::helpEvent(event, view, option, index);
             }
 
         private:
@@ -599,9 +663,17 @@ namespace rpe
         _logTimer->setSingleShot(true);
         _logTimer->setInterval(1000);
         connect(_logTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::_flushLog);
-        connect(_watcher, &QFileSystemWatcher::fileChanged, this, [this] { _reloadTimer->start(); });
+        // Not restarted by every event: a busy folder (logs, temp files) would put
+        // the reload off for as long as it stays busy.
+        const auto reloadSoon = [this] {
+            if (!_reloadTimer->isActive())
+            {
+                _reloadTimer->start();
+            }
+        };
+        connect(_watcher, &QFileSystemWatcher::fileChanged, this, reloadSoon);
         // The folder too: the file being created, or replaced by a rename.
-        connect(_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { _reloadTimer->start(); });
+        connect(_watcher, &QFileSystemWatcher::directoryChanged, this, reloadSoon);
         // Load what was saved last run (view, column split).
         setSettingsGroup(kDefaultGroup);
     }
@@ -684,7 +756,14 @@ namespace rpe
         // again, and a rebuild that waited for it runs. Covers modal-picker editors
         // too: they stay open across the dialog.
         connect(delegate, &QAbstractItemDelegate::closeEditor, this, [this] {
+            const QString closed = _editingKey;
             _editingKey.clear();
+            // What arrived meanwhile (or the edit's echo) shows now: nothing is resent.
+            const auto row = _rows.constFind(closed);
+            if (row != _rows.constEnd())
+            {
+                _showRowValue(*row);
+            }
             if (_viewDirty)
             {
                 QMetaObject::invokeMethod(this, [this] { _rebuildView(); }, Qt::QueuedConnection);
@@ -770,13 +849,18 @@ namespace rpe
         // Targets belong to the producer they came from: the new one sends its own.
         _autoTargets.clear();
         _familyTargets.clear();
-        _orphanValues.clear();
+        {
+            TypeUseScope scope; // the release handler clears it from another thread
+            _orphanValues.clear();
+        }
         _pushPins();
         _pushRules();
         _syncRows();
         _updateFooter();
         if (_channel)
         {
+            // Not shown (a dock that starts closed): slowly until it is.
+            _timer->setInterval(isVisible() ? kPollMs : kHiddenPollMs);
             _timer->start();
         }
         else
@@ -1045,6 +1129,13 @@ namespace rpe
         // "min = 0  max=1" → "min=0 max=1"; "combo=0, 1" → "combo=0,1".
         QString tightenOptions(QString opts)
         {
+            for (QChar& c : opts)
+            {
+                if (c.isSpace())
+                {
+                    c = QLatin1Char(' '); // a tab between options (aligned in an editor)
+                }
+            }
             for (const QChar sep : { QLatin1Char('='), QLatin1Char(',') })
             {
                 for (int k = opts.indexOf(sep); k >= 0; k = opts.indexOf(sep, k + 1))
@@ -1209,7 +1300,9 @@ namespace rpe
                     {
                         value.replace(QLatin1Char(','), QLatin1Char('.'));
                     }
-                    return QLocale::c().toDouble(value, ok);
+                    const double v = QLocale::c().toDouble(value, ok);
+                    *ok = *ok && std::isfinite(v); // no nan / inf
+                    return v;
                 };
                 for (const QString& tok : opts.split(QLatin1Char(' '), Qt::SkipEmptyParts))
                 {
@@ -1262,7 +1355,7 @@ namespace rpe
                     }
                     else if (key == QLatin1String("decimals") || key == QLatin1String("precision"))
                     {
-                        e.decimals = std::clamp(int(v), 0, 15);
+                        e.decimals = static_cast<int>(std::clamp(v, 0.0, 15.0)); // clamp before the cast
                     }
                     else
                     {
@@ -1325,6 +1418,7 @@ namespace rpe
             _watcher->removePaths(_watcher->directories());
         }
         reloadPinList();
+        _updateFooter(); // another file that reads the same (or is missing too) changes nothing else
         emit pinListChanged();
     }
 
@@ -1391,12 +1485,23 @@ namespace rpe
             int rule = -1;
             if (e.valid)
             {
-                const MirrorChannel::AutoPinRule r { e.component, e.field, QString() };
-                rule = _rules.indexOf(r);
+                for (int k = 0; k < _rules.size() && rule < 0; ++k)
+                {
+                    if (_rules[k].component == e.component && _rules[k].field == e.field && _rules[k].entity.isEmpty())
+                    {
+                        rule = k;
+                    }
+                }
                 if (rule < 0)
                 {
                     rule = _rules.size();
-                    _rules.append(r);
+                    _rules.append(MirrorChannel::AutoPinRule { e.component, e.field, QString() });
+                }
+                // The most decimals any of its lines asks for: the producer sends a
+                // value again when it changes at that precision.
+                if (e.decimals)
+                {
+                    _rules[rule].decimals = std::max(_rules[rule].decimals, *e.decimals);
                 }
             }
             _entryRule.append(rule);
@@ -1434,11 +1539,30 @@ namespace rpe
                 found[t.rule] = true;
             }
         }
+        // While the producer hasn't answered the last rule list (any pin, unpin or
+        // save sends one) a rule keeps what its last answer said, so the footer
+        // doesn't flicker; a rule it hasn't answered yet counts as found.
+        const auto ruleKey = [](const MirrorChannel::AutoPinRule& r) {
+            return r.component + QChar(0x1f) + r.field + QChar(0x1f) + r.entity;
+        };
         const bool resolved = _channel && !_targetsPending;
+        if (resolved)
+        {
+            _lastNotFoundRules.clear();
+            for (int r = 0; r < _rules.size(); ++r)
+            {
+                if (!found[r])
+                {
+                    _lastNotFoundRules.insert(ruleKey(_rules[r]));
+                }
+            }
+        }
         for (int i = 0; i < _pinList.entries.size(); ++i)
         {
             const int rule = _entryRule.value(i, -1);
-            if (rule < 0 || (resolved && !found[rule]))
+            const bool notFound = rule >= 0
+                && (resolved ? !found[rule] : (_channel && _lastNotFoundRules.contains(ruleKey(_rules[rule]))));
+            if (rule < 0 || notFound)
             {
                 out.append(_pinList.entries[i]);
             }
@@ -1480,7 +1604,7 @@ namespace rpe
             _logWaitsForShow = true;
             return;
         }
-        const LogState& now = _logPending;
+        const LogState now = _logPending; // a copy: the host's handler may run events that change it
         const LogState last = _logged;
         const bool first = !_loggedOnce;
         _logged = now;
@@ -1592,11 +1716,19 @@ namespace rpe
                 int malformed = 0;
                 int absent = 0;
                 const QVector<PinListEntry> missing = unmatchedPinListLines();
+                constexpr int kMaxTipLines = 25; // hundreds of lines: a tooltip taller than the screen
                 for (const PinListEntry& e : missing)
                 {
                     ++(e.valid ? absent : malformed);
-                    tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
-                                    : tr("Line %1: %2  (%3)").arg(e.line).arg(e.text, e.error));
+                    if (malformed + absent <= kMaxTipLines)
+                    {
+                        tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
+                                        : tr("Line %1: %2  (%3)").arg(e.line).arg(e.text, e.error));
+                    }
+                }
+                if (missing.size() > kMaxTipLines)
+                {
+                    tip << tr("\u2026and %1 more").arg(missing.size() - kMaxTipLines);
                 }
                 if (malformed > 0)
                 {
@@ -1903,6 +2035,7 @@ namespace rpe
                 auto row = _rows.find(it.key());
                 if (row == _rows.end())
                 {
+                    _orphanValues.insert(it.key(), it.value()); // its row may come with the next targets
                     continue;
                 }
                 const MirrorChannel::PinValue& u = it.value();
@@ -1913,8 +2046,7 @@ namespace rpe
                     {
                         _markWhole(*row, u.value.get_type());
                     }
-                    row->text = !u.text.isEmpty() ? u.text
-                                                  : (row->whole ? TypeRenderer::summaryString(u.value) : TypeRenderer::toDisplayString(u.value));
+                    row->text = valueText(*row, u.value, u.text);
                     _lastValues.insert(it.key(), u.value);
                 }
                 else
@@ -2368,13 +2500,10 @@ namespace rpe
                 _orphanValues.insert(k, u); // its row comes with the next targets
                 continue;
             }
-            // Never refresh the row with an editor open: overwriting the cell would
-            // commit/close (and delete) the editor mid-edit — losing a value being
-            // picked from a modal file/color dialog.
-            if (k == _editingKey)
-            {
-                continue;
-            }
+            // With an editor open on the row the value is kept but not shown:
+            // overwriting the cell would commit/close (and delete) the editor
+            // mid-edit — losing a value being picked from a modal file/color dialog.
+            // _showRowValue skips that cell; it's shown when the editor closes.
             if (u.missing)
             {
                 // The path doesn't resolve now (the array got shorter, the key went):
@@ -2392,8 +2521,7 @@ namespace rpe
             }
             // The text made on the simulation thread when it came with one: a
             // string_view in the copy points into that thread's memory.
-            row->text = !u.text.isEmpty() ? u.text
-                                          : (row->whole ? TypeRenderer::summaryString(u.value) : TypeRenderer::toDisplayString(u.value));
+            row->text = valueText(*row, u.value, u.text);
             _lastValues.insert(k, u.value); // under pollNow's read section
             _showRowValue(*row);
         }
@@ -2415,7 +2543,8 @@ namespace rpe
         // exactly like the property grid. The next mirror poll re-confirms it.
         {
             TypeUseScope scope; // the display value is the property's own type (an enum)
-            row->text = TypeRenderer::toDisplayString(bridge::coerce(v, pinLeafType(&row.value(), key, _lastValues)));
+            const rttr::variant shownValue = bridge::coerce(v, pinLeafType(&row.value(), key, _lastValues));
+            row->text = valueText(*row, shownValue, TypeRenderer::toDisplayString(shownValue));
         }
         const QString editing = _editingKey;
         _editingKey.clear(); // so the echo shows

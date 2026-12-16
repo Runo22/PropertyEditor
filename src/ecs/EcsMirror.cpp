@@ -1483,6 +1483,9 @@ namespace rpe
 
             for (auto& [k, v] : in.pinEdits)
             {
+                // Echo the value as it is after this, applied or not (a refused edit
+                // must not leave the consumer's own echo on screen).
+                _lastPinStr.remove(dedupKey(k));
                 void* pp = nullptr;
                 rttr::type pt = rttr::type::get<void>();
                 uint64_t cid = 0;
@@ -1506,24 +1509,29 @@ namespace rpe
                     // observers and query change detection see inspector edits too.
                     ecs_modified_id(world.c_ptr(), k.entity, cid);
                 }
-                _lastPinStr.remove(dedupKey(k)); // force an echo of the applied value
             }
 
             // Everything watched: the pins, then the auto-pin targets not pinned too.
             const int manualCount = in.pins.size();
             QVector<MirrorChannel::PinKey> watched = in.pins;
+            QVector<int> watchedDecimals(manualCount, -1); // a pin list line's decimals=
             for (const MirrorChannel::AutoPinTarget& t : _autoTargets)
             {
-                const bool watchOnly = t.rule >= 0 && t.rule < _autoRules.size() && _autoRules[t.rule].watchOnly;
+                const bool known = t.rule >= 0 && t.rule < _autoRules.size();
+                const bool watchOnly = known && _autoRules[t.rule].watchOnly;
                 if (!watchOnly && !in.pins.contains(t.key))
                 {
                     watched.append(t.key);
+                    watchedDecimals.append(known ? _autoRules[t.rule].decimals : -1);
                 }
             }
 
             // The watched set changed → clear the dedup so newly watched leaves
-            // publish immediately (and dropped ones stop occupying the cache).
-            if (watched != _lastPins || in.resync)
+            // publish immediately (and dropped ones stop occupying the cache). Also
+            // whenever the consumer sent its pins or rules: it may have dropped and
+            // made again rows whose values haven't changed since (a line removed and
+            // put back, the channel set again) — they'd show "…" until a change.
+            if (watched != _lastPins || in.resync || in.pinsChanged || in.autoPinsChanged)
             {
                 _lastPins = watched;
                 _lastPinStr.clear();
@@ -1588,8 +1596,19 @@ namespace rpe
                     }
                     continue;
                 }
-                // A whole array / struct is compared by its content (a leaf: its text).
-                const QString s = TypeRenderer::summaryString(val);
+                // A whole array / struct is compared by its content (a leaf: its text,
+                // at the line's decimals= when it asks for more than the display has).
+                QString s;
+                const int dec = watchedDecimals.value(wi, -1);
+                const rttr::type vt = TypeRenderer::rawType(val.get_type());
+                if (dec > TypeRenderer::floatDecimals() && (vt == rttr::type::get<double>() || vt == rttr::type::get<float>()))
+                {
+                    s = TypeRenderer::floatingText(val.to_double(), dec);
+                }
+                else
+                {
+                    s = TypeRenderer::summaryString(val);
+                }
                 if (_lastPinStr.value(kk) == s)
                 {
                     continue;
@@ -1888,7 +1907,14 @@ namespace rpe
             return true;
         };
 
-        constexpr int kMaxTargets = 2000; // a '*' rule on a common component stays bounded
+        // A '*' rule on a common component stays bounded. Watch-only rules (the
+        // session pins' families) count apart: their targets mirror no values, and
+        // they must not be the ones crowded out (pins couldn't follow).
+        constexpr int kMaxTargets = 2000;
+        constexpr int kMaxWatchTargets = 20000;
+        int pinnedCount = 0;
+        int watchCount = 0;
+        bool capped = false;
         QSet<QString> seen;      // targets taken by a rule (the first rule owns a field)
         QSet<QString> seenWatch; // watch-only rules keep their own (they take nothing away)
         ecs_world_t* w = const_cast<ecs_world_t*>(world.c_ptr());
@@ -1915,7 +1941,7 @@ namespace rpe
             return pre + suf;
         };
 
-        for (int ri = 0; ri < _autoRules.size() && out.size() < kMaxTargets; ++ri)
+        for (int ri = 0; ri < _autoRules.size(); ++ri)
         {
             const Rule& r = _autoRules[ri];
             const QString written = r.component.trimmed();
@@ -1925,9 +1951,12 @@ namespace rpe
             }
             QSet<QString>& taken = r.watchOnly ? seenWatch : seen;
             // Put the field of one entity in the list (once per rule kind).
+            int& count = r.watchOnly ? watchCount : pinnedCount;
+            const int cap = r.watchOnly ? kMaxWatchTargets : kMaxTargets;
             const auto add = [&](ecs_entity_t e, const AutoPinComp& c, const QString& label) {
-                if (out.size() >= kMaxTargets)
+                if (count >= cap)
                 {
+                    capped = capped || !r.watchOnly;
                     return;
                 }
                 const QString kk = QStringLiteral("%1|%2|%3").arg(static_cast<qulonglong>(e)).arg(c.path, r.field);
@@ -1941,6 +1970,7 @@ namespace rpe
                 t.entityLabel = label;
                 t.rule = ri;
                 out.append(std::move(t));
+                ++count;
             };
             // Every live, non-prefab entity having component `c` whose label passes.
             const auto eachEntity = [&](const AutoPinComp& c, const std::function<void(ecs_entity_t, const QString&)>& fn) {
@@ -2034,6 +2064,14 @@ namespace rpe
                 });
             }
         }
+        // Said once when it starts (the lines past the cap show "not found").
+        if (capped && !_autoPinsCapped)
+        {
+            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror",
+                      "the pin list matches more than %d fields: the lines after that show nothing (split the list, or make its "
+                      "names narrower)", kMaxTargets);
+        }
+        _autoPinsCapped = capped;
         // A stable order, so "unchanged" compares equal pump to pump.
         std::sort(out.begin(), out.end(), [](const MirrorChannel::AutoPinTarget& a, const MirrorChannel::AutoPinTarget& b) {
             if (a.key.entity != b.key.entity)
