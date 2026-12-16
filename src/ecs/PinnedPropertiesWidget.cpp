@@ -87,6 +87,14 @@ namespace rpe
             return QStringLiteral("\u2026");
         }
 
+        // A row whose first value hasn't arrived yet (the simulation not running,
+        // or not there yet): it still shows the placeholder.
+        bool waitingForValue(const PinnedPropertiesWidget::Row& row, const QString& key,
+                             const QHash<QString, rttr::variant>& values)
+        {
+            return !row.missing && row.text == placeholderText() && !values.contains(key);
+        }
+
         QColor mix(const QColor& a, const QColor& b, double t)
         {
             return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t,
@@ -320,9 +328,10 @@ namespace rpe
                 }
                 const QString key = index.data(PinKeyRole).toString();
                 const Row* row = key.isEmpty() ? nullptr : _rowAt(index);
-                if (row && row->missing)
+                if (row && (row->missing || waitingForValue(*row, key, *_values)))
                 {
-                    // Not there right now: the "—" in the disabled text colour.
+                    // Not there right now ("—"), or no value yet ("…"): in the disabled
+                    // text colour, so neither reads as a value.
                     QStyleOptionViewItem o(option);
                     o.palette.setColor(QPalette::Text, o.palette.color(QPalette::Disabled, QPalette::Text));
                     QStyledItemDelegate::paint(painter, o, index);
@@ -1946,6 +1955,10 @@ namespace rpe
         _updating = true;
         item->setText(col, row.text);
         QString tip = row.readOnly;
+        if (waitingForValue(row, k, _lastValues))
+        {
+            tip = tr("No value yet: it shows when the simulation sends one.") + (tip.isEmpty() ? QString() : QLatin1Char('\n') + tip);
+        }
         if (row.missing)
         {
             tip = tr("Not there right now \u2014 an index past the end, or a key that's gone. "

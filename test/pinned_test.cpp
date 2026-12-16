@@ -177,6 +177,7 @@ int main(int argc, char** argv)
         QTreeWidgetItem* it = pintest::rows(tree).value(0);
 
         check("a fresh pin shows the placeholder until a value lands", it->text(1) == QStringLiteral("…"));
+        check("...and its tooltip says no value came yet", it->toolTip(1).contains(QStringLiteral("No value yet")));
         // Double-click exactly as a user would: the view opens the editor via the
         // delegate and seeds it (from the live value if any, else the type default).
         tree->itemDoubleClicked(it, 1);
@@ -200,6 +201,7 @@ int main(int argc, char** argv)
         mirror.pump();
         w.pollNow();
         check("first mirrored value lands (70)", it->text(1) == QStringLiteral("70"));
+        check("...and the \"no value yet\" tooltip goes", !it->toolTip(1).contains(QStringLiteral("No value yet")));
         QWidget* editor = delegate->createEditor(tree->viewport(), opt, vIdx);
         delegate->setEditorData(editor, vIdx);
         auto* spin = qobject_cast<QSpinBox*>(editor);
