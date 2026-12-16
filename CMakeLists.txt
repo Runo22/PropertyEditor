@@ -466,6 +466,33 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     target_compile_definitions(rpe_log_test PRIVATE
         RPE_LOG_PLUGIN_PATH="$<TARGET_FILE:rpe_test_log_plugin>")
 
+    # rpe_gui inside an "editor" plugin that saves the pinned properties' settings
+    # to an INI file and is unloaded before Qt shuts down: Qt's settings cache
+    # must not point into the unloaded module at exit.
+    # rpe_gui's sources built into the module (not the static library): on Linux
+    # they need -fno-gnu-unique, or dlclose keeps the module loaded and the test
+    # can't see what Windows' FreeLibrary does.
+    add_library(rpe_test_editor_plugin MODULE test/plugin/editor_plugin.cpp ${RPE_GUI_SOURCES})
+    target_link_libraries(rpe_test_editor_plugin PRIVATE rpe_core Qt5::Widgets)
+    if(RPE_WITH_FLECS)
+        target_link_libraries(rpe_test_editor_plugin PRIVATE ${RPE_FLECS_TARGET})
+        target_compile_definitions(rpe_test_editor_plugin PRIVATE RPE_WITH_FLECS)
+    endif()
+    set_target_properties(rpe_test_editor_plugin PROPERTIES
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(rpe_test_editor_plugin PRIVATE -fno-gnu-unique) # really unloads
+        # Export only the test's functions: a library symbol it also exported
+        # (std's typeinfo) could bind rpe_core to it and keep it loaded.
+        target_link_options(rpe_test_editor_plugin PRIVATE
+            "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/test/plugin/export_only_rpe_test.map")
+    endif()
+    add_executable(rpe_editor_unload_test test/editor_unload_test.cpp)
+    target_link_libraries(rpe_editor_unload_test PRIVATE Qt5::Widgets)
+    add_dependencies(rpe_editor_unload_test rpe_test_editor_plugin)
+    target_compile_definitions(rpe_editor_unload_test PRIVATE
+        RPE_EDITOR_PLUGIN_PATH="$<TARGET_FILE:rpe_test_editor_plugin>")
+
     add_executable(rpe_preferred_component_test test/preferred_component_test.cpp)
     target_link_libraries(rpe_preferred_component_test PRIVATE rpe_gui)
 

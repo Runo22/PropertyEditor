@@ -158,7 +158,16 @@ The user wants rpe's messages in their own spdlog-based logger. See
   its mutex are now never destroyed; `ScopedLogHandler` (RAII, restores the
   previous handler) for plugins. `rpe_log_unload_test` crashes (139) without
   the fix, passes with it.
-- Linux (GCC 13): 82/82. `rpe_log_test` clean under ThreadSanitizer;
+- Fix (user report, next crash at exit, inside Qt5Core): the pinned
+  properties' settings gave QSettings a `QStringLiteral` value. Qt keeps an INI
+  file's contents in a cache until the process exits; the literal's text stays
+  in the module that made it, so once the host unloaded its editor plugin, Qt
+  read unmapped memory while cleaning up (`~QVariant` in Qt5Core's exit
+  handlers). Every string given to QSettings is now a heap copy.
+  `rpe_editor_unload_test` (rpe_gui inside a module that really unloads; on
+  Linux that needs `-fno-gnu-unique` and exporting only the test's functions)
+  crashes without the fix.
+- Linux (GCC 13): 83/83. `rpe_log_test` clean under ThreadSanitizer;
   `rpe_log_test`, `rpe_log_unload_test`, `rpe_auto_pin_test`, `rpe_pinned_test`
   clean under ASan+UBSan (LSan: only Qt's offscreen plugin). Not built on Windows yet.
 - The user fast-forwards `logger` onto `master` locally.
@@ -190,7 +199,7 @@ The user wants rpe's messages in their own spdlog-based logger. See
   - Configure with CMake and pick flecs/rttr through FetchContent
     (`-DFETCHCONTENT_SOURCE_DIR_FLECS=…` for a local flecs checkout).
   - Every `rpe_*` executable is a test, except `*_shot` and `rpe_demo`.
-  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 80
+  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 83
     executables and should all pass.
   - Tests must not write to the user's settings. They point QSettings and
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.

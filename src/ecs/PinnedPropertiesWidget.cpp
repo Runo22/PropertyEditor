@@ -2508,17 +2508,22 @@ namespace rpe
         }
         const std::unique_ptr<QSettings> store = _openSettings();
         QSettings& s = *store;
-        s.beginGroup(_settingsGroup);
-        s.setValue(QStringLiteral("viewMode"), viewModeName(_mode));
-        s.setValue(QStringLiteral("propertyColumn"), _split[0]);
-        s.setValue(QStringLiteral("propertyColumnSideBySide"), _split[1]);
+        // Qt keeps what an INI file holds in a cache of its own until the process
+        // exits. A QStringLiteral's text stays in this module, which the host may
+        // unload before that (a plugin): Qt then reads freed memory and crashes at
+        // exit. So every string given to QSettings is a copy on the heap.
+        const auto own = [](const QString& text) { return QString(text.constData(), text.size()); };
+        s.beginGroup(own(_settingsGroup));
+        s.setValue(own(QStringLiteral("viewMode")), own(viewModeName(_mode)));
+        s.setValue(own(QStringLiteral("propertyColumn")), _split[0]);
+        s.setValue(own(QStringLiteral("propertyColumnSideBySide")), _split[1]);
         if (_userPinListPath.isEmpty())
         {
-            s.remove(QStringLiteral("pinListFile"));
+            s.remove(own(QStringLiteral("pinListFile")));
         }
         else
         {
-            s.setValue(QStringLiteral("pinListFile"), _userPinListPath);
+            s.setValue(own(QStringLiteral("pinListFile")), own(_userPinListPath));
         }
         s.endGroup();
         s.sync();
