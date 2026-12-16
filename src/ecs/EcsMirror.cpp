@@ -193,6 +193,10 @@ namespace rpe
         _autoTargets.clear(); // entity/component ids of the old world
         _autoComps.clear();
         _autoCompsState = { -2, 0 };
+        _autoRuleComps.clear();
+        _autoRuleCompsValid = false;
+        _watchedKeys.clear();
+        _watchedPaths.clear();
         _autoNext = {};
         _selTypes.clear();
         _lastPathList.clear();
@@ -1342,6 +1346,7 @@ namespace rpe
         {
             _autoRules = in.autoPins;
             _autoGeneration = in.autoPinsGeneration;
+            _autoRuleCompsValid = false;
         }
         if (in.autoPinsChanged || !_autoRules.isEmpty() || !_autoTargets.isEmpty())
         {
@@ -1377,6 +1382,10 @@ namespace rpe
             {
                 _pinRt.clear();
                 _pinGen = pinGen;
+                for (PinPathCache& c : _watchedPaths)
+                {
+                    c = {}; // its properties may belong to the types just unregistered
+                }
             }
             const auto dedupKey = [](const MirrorChannel::PinKey& k) {
                 return QStringLiteral("%1|%2|%3").arg(k.entity).arg(k.component, k.path);
@@ -1533,11 +1542,22 @@ namespace rpe
             // put back, the channel set again) — they'd show "…" until a change.
             if (watched != _lastPins || in.resync || in.pinsChanged || in.autoPinsChanged)
             {
+                if (watched != _lastPins)
+                {
+                    _watchedKeys.clear();
+                    _watchedKeys.reserve(watched.size());
+                    for (const MirrorChannel::PinKey& k : watched)
+                    {
+                        _watchedKeys.append(dedupKey(k));
+                    }
+                    _watchedPaths.assign(static_cast<size_t>(watched.size()), {});
+                }
                 _lastPins = watched;
                 _lastPinStr.clear();
             }
 
             std::vector<MirrorChannel::PinValue> pinUpdates;
+            std::vector<QString> pinUpdateKeys; // parallel: the channel's key for each
             QVector<MirrorChannel::PinKey> deadPins;
             for (int wi = 0; wi < watched.size(); ++wi)
             {
@@ -1582,8 +1602,8 @@ namespace rpe
                     continue;
                 }
                 rttr::instance pinst(access);
-                rttr::variant val = bridge::getValueByPath(pinst, k.path);
-                const QString kk = dedupKey(k);
+                rttr::variant val = _readPinPath(pinst, _watchedPaths[static_cast<size_t>(wi)], k.path);
+                const QString& kk = _watchedKeys[wi];
                 if (!val.is_valid())
                 {
                     // The component is there, the path isn't (an index past the end, a
@@ -1593,6 +1613,7 @@ namespace rpe
                     {
                         _lastPinStr.insert(kk, kPinMissing);
                         pinUpdates.push_back({ k, rttr::variant(), true, QString() });
+                        pinUpdateKeys.push_back(kk);
                     }
                     continue;
                 }
@@ -1615,10 +1636,11 @@ namespace rpe
                 }
                 _lastPinStr.insert(kk, s);
                 pinUpdates.push_back({ k, std::move(val), false, s }); // the text made here, not from the copy
+                pinUpdateKeys.push_back(kk);
             }
             if (!pinUpdates.empty())
             {
-                _ch->publishPinValues(std::move(pinUpdates));
+                _ch->publishPinValues(std::move(pinUpdates), pinUpdateKeys);
             }
             if (!deadPins.empty())
             {
@@ -1842,6 +1864,200 @@ namespace rpe
         }
     }
 
+    rttr::variant EcsMirror::_readPinPath(const rttr::instance& root, PinPathCache& c, const QString& path)
+    {
+        if (!root.is_valid())
+        {
+            return {};
+        }
+        if (!c.built)
+        {
+            c = {};
+            c.built = true;
+            c.segs = bridge::splitPath(path);
+            c.plain = !c.segs.isEmpty();
+            for (const QString& seg : c.segs)
+            {
+                if (seg.startsWith(QLatin1Char('[')) || seg.startsWith(QLatin1Char('{')))
+                {
+                    c.plain = false;
+                    break;
+                }
+                c.names.push_back(seg.toStdString());
+            }
+            if (c.plain)
+            {
+                c.types.resize(c.names.size());
+                c.props.resize(c.names.size());
+            }
+        }
+        if (!c.plain)
+        {
+            return bridge::getValueByPath(root, c.segs);
+        }
+        // What getValueByPath does for a path of property names, with each hop's
+        // property looked up once for the type it meets there (a value of another
+        // type — a polymorphic member — looks it up again).
+        rttr::variant cur;
+        for (size_t i = 0; i < c.names.size(); ++i)
+        {
+            const rttr::type t = i == 0 ? root.get_derived_type() : TypeRenderer::rawType(cur.get_type());
+            if (!c.types[i] || *c.types[i] != t)
+            {
+                c.types[i] = t;
+                c.props[i] = t.get_property(c.names[i]);
+            }
+            const rttr::property& p = *c.props[i];
+            if (!p.is_valid())
+            {
+                return {};
+            }
+            if (i == 0)
+            {
+                cur = TypeRenderer::unwrap(p.get_value(root));
+            }
+            else
+            {
+                rttr::instance inst(cur);
+                cur = TypeRenderer::unwrap(p.get_value(inst));
+            }
+            if (!cur.is_valid())
+            {
+                return {};
+            }
+        }
+        return cur;
+    }
+
+    void EcsMirror::_buildAutoRuleComps()
+    {
+        using Rule = MirrorChannel::AutoPinRule;
+        // A rule's field must exist on the component's DECLARED type (an [index] /
+        // {name} segment is taken on trust: it is resolved per value, like a pin's).
+        const auto hasField = [](rttr::type t, const QString& field) {
+            for (const QString& seg : field.split(QLatin1Char('.'), Qt::SkipEmptyParts))
+            {
+                if (seg.startsWith(QLatin1Char('[')) || seg.startsWith(QLatin1Char('{')))
+                {
+                    return true;
+                }
+                const rttr::property p = TypeRenderer::rawType(t).get_property(seg.toStdString());
+                if (!p.is_valid())
+                {
+                    return false;
+                }
+                t = p.get_type();
+            }
+            return true;
+        };
+        // Name parts for the similar-name match: split on '_', '.' and "::".
+        const auto tokens = [](QString name) {
+            name.replace(QLatin1Char(':'), QLatin1Char('_')).replace(QLatin1Char('.'), QLatin1Char('_'));
+            return name.split(QLatin1Char('_'), Qt::SkipEmptyParts);
+        };
+        // Common prefix + common suffix (characters, case-insensitive, not overlapping).
+        const auto likeness = [](const QString& a, const QString& b) {
+            const int n = std::min(a.size(), b.size());
+            int pre = 0;
+            while (pre < n && a[pre].toCaseFolded() == b[pre].toCaseFolded())
+            {
+                ++pre;
+            }
+            int suf = 0;
+            while (suf < n - pre && a[a.size() - 1 - suf].toCaseFolded() == b[b.size() - 1 - suf].toCaseFolded())
+            {
+                ++suf;
+            }
+            return pre + suf;
+        };
+
+        // The components a written name fits, by name alone: one pin list block puts
+        // the same name on hundreds of lines, so it is worked out once.
+        struct NameFit
+        {
+            bool wildcard = false;
+            std::vector<int> exact;
+            std::vector<std::pair<int, int>> similar; // most alike first
+        };
+        QHash<QString, NameFit> fits;
+        const auto fitOf = [&](const QString& written) -> const NameFit& {
+            auto it = fits.find(written);
+            if (it != fits.end())
+            {
+                return it.value();
+            }
+            NameFit f;
+            if (written.contains(QLatin1Char('*')) || written.contains(QLatin1Char('?')))
+            {
+                f.wildcard = true;
+                for (size_t ci = 0; ci < _autoComps.size(); ++ci)
+                {
+                    const AutoPinComp& c = _autoComps[ci];
+                    if (Rule::matches(written, c.path) || Rule::matches(written, c.leaf) || Rule::matches(written, c.scoped))
+                    {
+                        f.exact.push_back(static_cast<int>(ci));
+                    }
+                }
+                return fits.insert(written, std::move(f)).value();
+            }
+            // 1. Exact: the leaf, full path or C++ name is the written name.
+            // 2. Similar: a component whose name has the same first and last part
+            //    (ExtU_…_T ↔ ExtU_…_T, never ExtY_…_T); the most alike one(s) win — a
+            //    model or version in the middle of the name may change.
+            const bool scopedWritten = written.contains(QLatin1Char('.')) || written.contains(QStringLiteral("::"));
+            const QStringList wt = tokens(written);
+            for (size_t ci = 0; ci < _autoComps.size(); ++ci)
+            {
+                const AutoPinComp& c = _autoComps[ci];
+                if (c.leaf.compare(written, Qt::CaseInsensitive) == 0 || c.path.compare(written, Qt::CaseInsensitive) == 0
+                    || c.scoped.compare(written, Qt::CaseInsensitive) == 0)
+                {
+                    f.exact.push_back(static_cast<int>(ci));
+                    continue;
+                }
+                const QString name = scopedWritten ? c.scoped : c.leaf;
+                const QStringList ct = tokens(name);
+                if (wt.isEmpty() || ct.size() < 2 || wt.first().compare(ct.first(), Qt::CaseInsensitive) != 0
+                    || wt.last().compare(ct.last(), Qt::CaseInsensitive) != 0)
+                {
+                    continue;
+                }
+                f.similar.push_back({ likeness(written, name), static_cast<int>(ci) });
+            }
+            std::stable_sort(f.similar.begin(), f.similar.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            return fits.insert(written, std::move(f)).value();
+        };
+
+        _autoRuleComps.assign(static_cast<size_t>(_autoRules.size()), {});
+        TypeUseScope scope; // the types may belong to a plugin
+        for (int ri = 0; ri < _autoRules.size(); ++ri)
+        {
+            const Rule& r = _autoRules[ri];
+            const QString written = r.component.trimmed();
+            if (written.isEmpty() || r.field.trimmed().isEmpty())
+            {
+                continue;
+            }
+            const NameFit& f = fitOf(written);
+            AutoRuleComps& rc = _autoRuleComps[static_cast<size_t>(ri)];
+            rc.wildcard = f.wildcard;
+            for (const int ci : f.exact)
+            {
+                if (hasField(_autoComps[static_cast<size_t>(ci)].type, r.field))
+                {
+                    rc.exact.push_back(ci);
+                }
+            }
+            for (const auto& sc : f.similar)
+            {
+                if (hasField(_autoComps[static_cast<size_t>(sc.second)].type, r.field))
+                {
+                    rc.similar.push_back(sc);
+                }
+            }
+        }
+    }
+
     QVector<MirrorChannel::AutoPinTarget> EcsMirror::_resolveAutoPins(const flecs::world& world)
     {
         QVector<MirrorChannel::AutoPinTarget> out;
@@ -1855,6 +2071,7 @@ namespace rpe
         if (state != _autoCompsState)
         {
             _autoCompsState = state;
+            _autoRuleCompsValid = false;
             _autoComps.clear();
             _componentQuery.each([&](flecs::entity comp) {
                 const char* cn = comp.name();
@@ -1888,24 +2105,12 @@ namespace rpe
             });
         }
 
-        // A rule's field must exist on the component's DECLARED type (an [index] /
-        // {name} segment is taken on trust: it is resolved per value, like a pin's).
-        const auto hasField = [](rttr::type t, const QString& field) {
-            for (const QString& seg : field.split(QLatin1Char('.'), Qt::SkipEmptyParts))
-            {
-                if (seg.startsWith(QLatin1Char('[')) || seg.startsWith(QLatin1Char('{')))
-                {
-                    return true;
-                }
-                const rttr::property p = TypeRenderer::rawType(t).get_property(seg.toStdString());
-                if (!p.is_valid())
-                {
-                    return false;
-                }
-                t = p.get_type();
-            }
-            return true;
-        };
+        using Rule = MirrorChannel::AutoPinRule;
+        if (!_autoRuleCompsValid)
+        {
+            _autoRuleCompsValid = true;
+            _buildAutoRuleComps();
+        }
 
         // A '*' rule on a common component stays bounded. Watch-only rules (the
         // session pins' families) count apart: their targets mirror no values, and
@@ -1915,51 +2120,41 @@ namespace rpe
         int pinnedCount = 0;
         int watchCount = 0;
         bool capped = false;
-        QSet<QString> seen;      // targets taken by a rule (the first rule owns a field)
-        QSet<QString> seenWatch; // watch-only rules keep their own (they take nothing away)
+        // Targets taken by a rule (the first rule owns a field): entity, component, field.
+        using Taken = QSet<QPair<QPair<quint64, int>, QString>>;
+        Taken seen;
+        Taken seenWatch; // watch-only rules keep their own (they take nothing away)
         ecs_world_t* w = const_cast<ecs_world_t*>(world.c_ptr());
-        using Rule = MirrorChannel::AutoPinRule;
-
-        // Name parts for the similar-name match: split on '_', '.' and "::".
-        const auto tokens = [](QString name) {
-            name.replace(QLatin1Char(':'), QLatin1Char('_')).replace(QLatin1Char('.'), QLatin1Char('_'));
-            return name.split(QLatin1Char('_'), Qt::SkipEmptyParts);
-        };
-        // Common prefix + common suffix (characters, case-insensitive, not overlapping).
-        const auto likeness = [](const QString& a, const QString& b) {
-            const int n = std::min(a.size(), b.size());
-            int pre = 0;
-            while (pre < n && a[pre].toCaseFolded() == b[pre].toCaseFolded())
+        QHash<ecs_entity_t, QString> labels; // this resolve's entity labels (a rule after another asks again)
+        const auto labelOf = [&](ecs_entity_t e) -> const QString& {
+            auto it = labels.find(e);
+            if (it == labels.end())
             {
-                ++pre;
+                it = labels.insert(e, entityLabel(world.entity(e)));
             }
-            int suf = 0;
-            while (suf < n - pre && a[a.size() - 1 - suf].toCaseFolded() == b[b.size() - 1 - suf].toCaseFolded())
-            {
-                ++suf;
-            }
-            return pre + suf;
+            return it.value();
         };
 
-        for (int ri = 0; ri < _autoRules.size(); ++ri)
+        for (int ri = 0; ri < _autoRules.size() && ri < static_cast<int>(_autoRuleComps.size()); ++ri)
         {
             const Rule& r = _autoRules[ri];
-            const QString written = r.component.trimmed();
-            if (written.isEmpty() || r.field.trimmed().isEmpty())
+            const AutoRuleComps& rc = _autoRuleComps[static_cast<size_t>(ri)];
+            if (rc.exact.empty() && rc.similar.empty())
             {
                 continue;
             }
-            QSet<QString>& taken = r.watchOnly ? seenWatch : seen;
+            Taken& taken = r.watchOnly ? seenWatch : seen;
             // Put the field of one entity in the list (once per rule kind).
             int& count = r.watchOnly ? watchCount : pinnedCount;
             const int cap = r.watchOnly ? kMaxWatchTargets : kMaxTargets;
-            const auto add = [&](ecs_entity_t e, const AutoPinComp& c, const QString& label) {
+            const auto add = [&](ecs_entity_t e, int ci, const QString& label) {
+                const AutoPinComp& c = _autoComps[static_cast<size_t>(ci)];
                 if (count >= cap)
                 {
                     capped = capped || !r.watchOnly;
                     return;
                 }
-                const QString kk = QStringLiteral("%1|%2|%3").arg(static_cast<qulonglong>(e)).arg(c.path, r.field);
+                const QPair<QPair<quint64, int>, QString> kk { { static_cast<quint64>(e), ci }, r.field };
                 if (taken.contains(kk))
                 {
                     return; // two rules for one field: the first one owns it
@@ -1973,7 +2168,7 @@ namespace rpe
                 ++count;
             };
             // Every live, non-prefab entity having component `c` whose label passes.
-            const auto eachEntity = [&](const AutoPinComp& c, const std::function<void(ecs_entity_t, const QString&)>& fn) {
+            const auto eachEntity = [&](const AutoPinComp& c, const auto& fn) {
                 ecs_iter_t it = ecs_each_id(w, c.id);
                 while (ecs_each_next(&it))
                 {
@@ -1984,7 +2179,7 @@ namespace rpe
                         {
                             continue;
                         }
-                        const QString label = entityLabel(world.entity(e));
+                        const QString& label = labelOf(e);
                         if (Rule::matches(r.entity, label))
                         {
                             fn(e, label);
@@ -1992,64 +2187,33 @@ namespace rpe
                     }
                 }
             };
-            const auto fieldOk = [&](const AutoPinComp& c) {
-                TypeUseScope scope; // the type may belong to a plugin
-                return hasField(c.type, r.field);
-            };
 
             // '*' / '?': every component the pattern matches.
-            if (written.contains(QLatin1Char('*')) || written.contains(QLatin1Char('?')))
+            if (rc.wildcard)
             {
-                for (const AutoPinComp& c : _autoComps)
+                for (const int ci : rc.exact)
                 {
-                    if ((Rule::matches(written, c.path) || Rule::matches(written, c.leaf) || Rule::matches(written, c.scoped))
-                        && fieldOk(c))
-                    {
-                        eachEntity(c, [&](ecs_entity_t e, const QString& label) { add(e, c, label); });
-                    }
+                    const AutoPinComp& c = _autoComps[static_cast<size_t>(ci)];
+                    eachEntity(c, [&](ecs_entity_t e, const QString& label) { add(e, ci, label); });
                 }
                 continue;
             }
-
-            // 1. Exact: the leaf, full path or C++ name is the written name. An entity
-            //    that has it uses it and nothing else.
-            // 2. Similar: for an entity without an exact one, a component whose name
-            //    has the same first and last part (ExtU_…_T ↔ ExtU_…_T, never ExtY_…_T)
-            //    and whose type has the field; the most alike one(s) win — a model or
-            //    version in the middle of the name may change, letters and digits.
-            const bool scopedWritten = written.contains(QLatin1Char('.')) || written.contains(QStringLiteral("::"));
-            const QStringList wt = tokens(written);
+            // An entity that has an exact one uses it and nothing else; the others
+            // take the most alike similar one(s) (see _buildAutoRuleComps).
             QSet<ecs_entity_t> exactEntities;
-            QVector<QPair<int, const AutoPinComp*>> similar; // likeness, component
-            for (const AutoPinComp& c : _autoComps)
+            for (const int ci : rc.exact)
             {
-                const bool exact = c.leaf.compare(written, Qt::CaseInsensitive) == 0
-                    || c.path.compare(written, Qt::CaseInsensitive) == 0 || c.scoped.compare(written, Qt::CaseInsensitive) == 0;
-                if (exact)
-                {
-                    if (fieldOk(c))
-                    {
-                        eachEntity(c, [&](ecs_entity_t e, const QString& label) {
-                            exactEntities.insert(e);
-                            add(e, c, label);
-                        });
-                    }
-                    continue;
-                }
-                const QString name = scopedWritten ? c.scoped : c.leaf;
-                const QStringList ct = tokens(name);
-                if (wt.isEmpty() || ct.size() < 2 || wt.first().compare(ct.first(), Qt::CaseInsensitive) != 0
-                    || wt.last().compare(ct.last(), Qt::CaseInsensitive) != 0 || !fieldOk(c))
-                {
-                    continue;
-                }
-                similar.append({ likeness(written, name), &c });
+                const AutoPinComp& c = _autoComps[static_cast<size_t>(ci)];
+                eachEntity(c, [&](ecs_entity_t e, const QString& label) {
+                    exactEntities.insert(e);
+                    add(e, ci, label);
+                });
             }
-            std::stable_sort(similar.begin(), similar.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
             QHash<ecs_entity_t, int> best; // per entity: the likeness it got a match at
-            for (const auto& [score, c] : similar)
+            for (const auto& [score, ci] : rc.similar)
             {
-                eachEntity(*c, [&, score = score, c = c](ecs_entity_t e, const QString& label) {
+                const AutoPinComp& c = _autoComps[static_cast<size_t>(ci)];
+                eachEntity(c, [&, score = score, ci = ci](ecs_entity_t e, const QString& label) {
                     if (exactEntities.contains(e))
                     {
                         return;
@@ -2060,7 +2224,7 @@ namespace rpe
                         return; // a more alike component already matched here
                     }
                     best.insert(e, score);
-                    add(e, *c, label); // a tie: both are shown
+                    add(e, ci, label); // a tie: both are shown
                 });
             }
         }

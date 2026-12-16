@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-15 (`rpe::setLogHandler` on branch `logger`; pin list format additions on `master`)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-16 (`rpe::setLogHandler`, pin list review and big-list perf on branch `logger`; pin list format additions on `master`)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -185,15 +185,32 @@ The user wants rpe's messages in their own spdlog-based logger. See
   "not found" while the rules are on their way; tooltip capped at 25 lines;
   file watcher no longer postpones the reload while a folder stays busy;
   another file with the same content updates footer and log.
-- Not done from that review (perf, bigger): the sim-thread pin loop formats a
-  key and a string per watched pin per pump (cache per watched set, compare
-  raw values first); `_resolveAutoPins` redoes the name matching every 250 ms
-  (cache rule → components); the producer still mirrors pins while the widget
-  is hidden (a channel pause flag); any target change rebuilds the whole tree
+- **Big `@` blocks** (the user's list: ~350–400 lines under one `@`). Measured
+  by `rpe_pin_scale_test` (400 lines × 2 entities = 800 rows, every value
+  changing every frame, 150 other components; Release, 4 cores):
+  - Before: sim-thread frame median 4.1 ms, max 10.4 ms. After: median
+    ~1.2 ms, max ~6–7 ms (the 250 ms re-resolve). Callgrind of the pump:
+    1987M → ~400M instructions for 40 frames.
+  - `_resolveAutoPins`: rule → components (name match + field check) is
+    cached in `_autoRuleComps`, rebuilt only when the rules or the component
+    set / bridge registry change; a name shared by many lines is matched once.
+    A resolve only walks entities (labels made once per entity).
+  - Pin loop: dedup keys and RTTR property chains are kept per watched pin
+    (`_watchedKeys`, `_watchedPaths`; `_readPinPath`), so a plain dotted path
+    doesn't search properties by name each pump. `[i]` / `{name}` paths use
+    `getValueByPath` as before. The channel takes the keys as made.
+  - What is left: the value text (`summaryString` / number formatting) for the
+    dedup, and the GUI poll (~3 ms for 800 changed values).
+  - `RPE_SCALE_FRAMES=<n>` runs the test for a fixed number of frames
+    (profiling).
+- Not done (perf): the producer still mirrors pins while the widget is hidden
+  (a channel pause flag); any target change rebuilds the whole tree
   (selection lost).
-- Linux (GCC 13): 83/83. `rpe_log_test` clean under ThreadSanitizer;
+- Linux (GCC 13): 84/84. `rpe_log_test` clean under ThreadSanitizer;
   `rpe_log_test`, `rpe_log_unload_test`, `rpe_auto_pin_test`, `rpe_pinned_test`
-  clean under ASan+UBSan (LSan: only Qt's offscreen plugin). Not built on Windows yet.
+  clean under ASan+UBSan (LSan: only Qt's offscreen plugin); after the
+  perf change also `rpe_pin_scale_test`, `rpe_array_pin_test`,
+  `rpe_named_element_test`, `rpe_plugin_reload_test`. Not built on Windows yet.
 - The user fast-forwards `logger` onto `master` locally.
 
 ## Open / waiting on the user
@@ -223,7 +240,7 @@ The user wants rpe's messages in their own spdlog-based logger. See
   - Configure with CMake and pick flecs/rttr through FetchContent
     (`-DFETCHCONTENT_SOURCE_DIR_FLECS=…` for a local flecs checkout).
   - Every `rpe_*` executable is a test, except `*_shot` and `rpe_demo`.
-  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 83
+  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 84
     executables and should all pass.
   - Tests must not write to the user's settings. They point QSettings and
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.

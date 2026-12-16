@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -369,6 +370,22 @@ namespace rpe
         uint64_t _pinGen = 0;                // TypeBridge generation the pin cache was resolved at
         QHash<QString, QString> _lastPinStr; // "e|comp|path" -> last display
         QVector<MirrorChannel::PinKey> _lastPins;
+        // Per watched pin (parallel to _lastPins): its dedup key, and the RTTR
+        // properties its path walks — remembered per hop for the type met there, so a
+        // pin list of hundreds of fields doesn't look each one up by name (a linear
+        // search) every pump. Paths with [index] / {name} go the general way.
+        struct PinPathCache
+        {
+            bool built = false;
+            bool plain = false; // only property names: the cached walk applies
+            QStringList segs;
+            std::vector<std::string> names;
+            std::vector<std::optional<rttr::type>> types; // the type each hop was looked up on
+            std::vector<std::optional<rttr::property>> props;
+        };
+        QVector<QString> _watchedKeys;
+        std::vector<PinPathCache> _watchedPaths;
+        static rttr::variant _readPinPath(const rttr::instance& root, PinPathCache& c, const QString& path);
 
         // Auto-pin rules (sim thread): resolved to concrete targets on change and a
         // few times a second (entities come and go), their values mirrored like pins.
@@ -388,6 +405,18 @@ namespace rpe
         std::chrono::steady_clock::time_point _autoNext {};
         QVector<MirrorChannel::AutoPinTarget> _resolveAutoPins(const flecs::world& world);
         bool _autoPinsCapped = false; // the last resolve hit the target cap (warned once)
+        // Per rule: the components (indexes into _autoComps) its component name and
+        // field fit — the part of a resolve that only changes with the rules or the
+        // component set. A resolve then only walks entities.
+        struct AutoRuleComps
+        {
+            bool wildcard = false;
+            std::vector<int> exact;                   // or every match, for a wildcard
+            std::vector<std::pair<int, int>> similar; // (likeness, component), most alike first
+        };
+        std::vector<AutoRuleComps> _autoRuleComps;
+        bool _autoRuleCompsValid = false;
+        void _buildAutoRuleComps();
 
         // Per-pump hot-path caches (sim thread): RTTR types are resolved once per
         // listing rebuild (parallel to _selComps/_selCompIds — resolveByName takes a

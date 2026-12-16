@@ -493,6 +493,11 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     target_compile_definitions(rpe_editor_unload_test PRIVATE
         RPE_EDITOR_PLUGIN_PATH="$<TARGET_FILE:rpe_test_editor_plugin>")
 
+    # A pin list the size of a real one (an "@" block of 400 fields, 150 other
+    # component types): resolves fully, and prints what it costs.
+    add_executable(rpe_pin_scale_test test/pin_scale_test.cpp)
+    target_link_libraries(rpe_pin_scale_test PRIVATE rpe_gui)
+
     add_executable(rpe_preferred_component_test test/preferred_component_test.cpp)
     target_link_libraries(rpe_preferred_component_test PRIVATE rpe_gui)
 

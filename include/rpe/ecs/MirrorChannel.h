@@ -448,6 +448,9 @@ namespace rpe
         void publishComponentRows(const QVector<ComponentRow>& rows);
         void publishValues(std::vector<ValueUpdate>&& values);
         void publishPinValues(std::vector<PinValue>&& values);
+        // Same, with each value's "entity|component|path" key already made (parallel
+        // to `values`): the mirror keeps them per watched pin.
+        void publishPinValues(std::vector<PinValue>&& values, const std::vector<QString>& keys);
         // Report pins whose target no longer exists (entity destroyed / component
         // removed). Coalesced producer-side by pin identity.
         void publishDeadPins(const QVector<PinKey>& keys);

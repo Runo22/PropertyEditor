@@ -502,6 +502,20 @@ namespace rpe
         }
     }
 
+    void MirrorChannel::publishPinValues(std::vector<PinValue>&& values, const std::vector<QString>& keys)
+    {
+        if (keys.size() != values.size())
+        {
+            publishPinValues(std::move(values));
+            return;
+        }
+        std::lock_guard<std::mutex> lk(_m);
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            _outPinValues.insert(keys[i], std::move(values[i])); // coalesced, as above
+        }
+    }
+
     void MirrorChannel::publishDeadPins(const QVector<PinKey>& keys)
     {
         std::lock_guard<std::mutex> lk(_m);
