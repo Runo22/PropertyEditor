@@ -232,8 +232,46 @@ namespace rpe
 
     void EntityComponentBrowser::setLiveUpdateIntervalMs(int ms)
     {
-        _liveTimer->setInterval(ms);
         _settings.liveUpdateIntervalMs = ms;
+        _applyTimerIntervals();
+    }
+
+    void EntityComponentBrowser::_applyTimerIntervals()
+    {
+        // Hidden after having been shown: nothing to show, so slower (never faster
+        // than asked). A browser never shown (or not in a window yet) runs as set.
+        const bool slow = _hiddenSlow;
+        const auto pick = [slow](int ms) { return slow ? qMax(ms, kHiddenPollMs) : ms; };
+        if (_liveTimer)
+        {
+            _liveTimer->setInterval(pick(_settings.liveUpdateIntervalMs));
+        }
+        if (_mirrorTimer)
+        {
+            _mirrorTimer->setInterval(pick(_settings.mirrorPollIntervalMs));
+        }
+    }
+
+    void EntityComponentBrowser::showEvent(QShowEvent* event)
+    {
+        QWidget::showEvent(event);
+        _hiddenSlow = false;
+        _applyTimerIntervals();
+        if (_mirrorTimer && _mirrorTimer->isActive())
+        {
+            _onMirrorPoll(); // catch up at once
+        }
+        if (_liveTimer && _liveTimer->isActive())
+        {
+            _onLiveUpdate();
+        }
+    }
+
+    void EntityComponentBrowser::hideEvent(QHideEvent* event)
+    {
+        QWidget::hideEvent(event);
+        _hiddenSlow = true;
+        _applyTimerIntervals();
     }
 
     void EntityComponentBrowser::setWorldAccess(AccessGuard guard)
@@ -523,10 +561,7 @@ namespace rpe
         setBrowserLayout(s.layout);
         setSnapshotOpenFieldsOnly(s.snapshotOpenFieldsOnly);
         setLiveUpdateIntervalMs(s.liveUpdateIntervalMs);
-        if (_mirrorTimer)
-        {
-            _mirrorTimer->setInterval(s.mirrorPollIntervalMs);
-        }
+        _applyTimerIntervals();
         setEditPolicy(s.editPolicy);
         setComponentEditingEnabled(s.allowComponentEditing);
         _componentList->setPreferredComponents(s.preferredComponents);

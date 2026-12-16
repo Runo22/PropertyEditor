@@ -28,6 +28,7 @@
 #include <QFileSystemWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -35,6 +36,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QPainter>
+#include <QPixmap>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
@@ -570,7 +572,7 @@ namespace rpe
             _orphanValues.clear();
         });
         _timer = new QTimer(this);
-        _timer->setInterval(33); // ~30 Hz, same cadence as the browser's mirror poll
+        _timer->setInterval(kPollMs); // ~30 Hz, same cadence as the browser's mirror poll
         connect(_timer, &QTimer::timeout, this, &PinnedPropertiesWidget::pollNow);
         _saveTimer = new QTimer(this);
         _saveTimer->setSingleShot(true);
@@ -635,8 +637,9 @@ namespace rpe
         // The pin list file: open it, choose another, reload, back to the host's.
         _fileButton = new QToolButton(_toolbar);
         _fileButton->setObjectName(QStringLiteral("pinListMenu"));
-        _fileButton->setText(QStringLiteral("\u22ef"));
+        _fileButton->setText(QStringLiteral("\u22ef")); // drawn as an icon: _styleFileButton
         _fileButton->setToolTip(tr("Pin list file"));
+        _fileButton->setAccessibleName(tr("Pin list file"));
         _fileButton->setAutoRaise(true);
         tl->addWidget(_fileButton);
         connect(_fileButton, &QToolButton::clicked, this, &PinnedPropertiesWidget::_showFileMenu);
@@ -683,7 +686,7 @@ namespace rpe
         // "N lines not found" under the list, with the lines in the tooltip.
         _footer = new QLabel(this);
         _footer->setObjectName(QStringLiteral("pinListFooter"));
-        _footer->setStyleSheet(QStringLiteral("padding: 1px 4px;"));
+        _footer->setStyleSheet(QStringLiteral("padding: 1px 4px;")); // see _styleFooter
         _footer->setTextInteractionFlags(Qt::NoTextInteraction);
         _footer->hide();
         layout->addWidget(_footer);
@@ -1438,6 +1441,7 @@ namespace rpe
     {
         LogState now;
         now.path = _pinListPath;
+        now.isDefault = !_pinListPath.isEmpty() && _pinListPath == _defaultPinListPath;
         now.fileOk = _pinListFileOk;
         now.entries = _pinList.entries;
         for (const PinListEntry& e : unmatchedPinListLines())
@@ -1452,11 +1456,21 @@ namespace rpe
             return; // nothing new (polls call this all the time)
         }
         _logPending = now;
+        if (!isVisible())
+        {
+            _logWaitsForShow = true; // a closed dock: logged when it's shown
+            return;
+        }
         _logTimer->start(); // restart: log it once it has stayed like this a moment
     }
 
     void PinnedPropertiesWidget::_flushLog()
     {
+        if (!isVisible())
+        {
+            _logWaitsForShow = true;
+            return;
+        }
         const LogState& now = _logPending;
         const LogState last = _logged;
         const bool first = !_loggedOnce;
@@ -1471,20 +1485,12 @@ namespace rpe
         const QString name = QFileInfo(now.path).fileName();
         const bool pathChanged = first || now.path != last.path;
         const auto lines = [](int n) { return n == 1 ? QStringLiteral("1 line") : QStringLiteral("%1 lines").arg(n); };
-        if (pathChanged)
-        {
-            if (now.path.isEmpty())
-            {
-                if (!first)
-                {
-                    rpe::log(LogLevel::Info, cat, QStringLiteral("no pin list file"));
-                }
-                return;
-            }
-            rpe::log(LogLevel::Info, cat, QStringLiteral("pin list file: %1").arg(path));
-        }
         if (now.path.isEmpty())
         {
+            if (pathChanged && !first)
+            {
+                rpe::log(LogLevel::Info, cat, QStringLiteral("no pin list file"));
+            }
             return;
         }
         if (!now.fileOk)
@@ -1496,10 +1502,6 @@ namespace rpe
             return;
         }
         const bool recovered = !pathChanged && !last.fileOk;
-        if (recovered)
-        {
-            rpe::log(LogLevel::Info, cat, QStringLiteral("the pin list file can be read again: %1").arg(path));
-        }
         if (pathChanged || recovered || now.entries != last.entries)
         {
             QVector<const PinListEntry*> bad;
@@ -1510,11 +1512,27 @@ namespace rpe
                     bad.append(&e);
                 }
             }
-            rpe::log(bad.isEmpty() ? LogLevel::Info : LogLevel::Warning, cat,
-                bad.isEmpty() ? QStringLiteral("%1: %2 read").arg(name, lines(now.entries.size()))
-                              : QStringLiteral("%1: %2 read, %3 malformed (they show nothing)")
-                                    .arg(name, lines(now.entries.size()))
-                                    .arg(bad.size()));
+            QString read = QStringLiteral("%1 read").arg(lines(now.entries.size()));
+            if (!bad.isEmpty())
+            {
+                read += QStringLiteral(", %1 malformed (they show nothing)").arg(bad.size());
+            }
+            // One line. The whole path when the file is new, not the host's, or just
+            // came back; the host's file read again goes by its name.
+            QString text;
+            if (pathChanged)
+            {
+                text = QStringLiteral("pin list file %1: %2").arg(path, read);
+            }
+            else if (recovered)
+            {
+                text = QStringLiteral("the pin list file can be read again: %1: %2").arg(path, read);
+            }
+            else
+            {
+                text = QStringLiteral("%1: %2").arg(now.isDefault ? name : path, read);
+            }
+            rpe::log(bad.isEmpty() ? LogLevel::Info : LogLevel::Warning, cat, text);
             constexpr int kMaxLines = 20; // a file that's all wrong doesn't flood the log
             for (int i = 0; i < bad.size() && i < kMaxLines; ++i)
             {
@@ -1525,24 +1543,19 @@ namespace rpe
                 rpe::log(LogLevel::Warning, cat, QStringLiteral("%1: \u2026and %2 more malformed").arg(name).arg(bad.size() - kMaxLines));
             }
         }
-        // Lines that show nothing (no entity has that component / field): only at
-        // debug level — at startup, before the simulation made its entities, every
-        // line is one of them.
-        QVector<int> newly;
+        // Lines that show nothing (no entity has that component / field now): trace
+        // only. Entities come and go, so some lines always show nothing for a while.
         for (int line : now.unmatched)
         {
-            if (pathChanged || !last.unmatched.contains(line) || now.entries != last.entries)
+            if (!pathChanged && last.unmatched.contains(line) && now.entries == last.entries)
             {
-                newly.append(line);
+                continue; // already said
             }
-        }
-        for (int line : newly)
-        {
             for (const PinListEntry& e : now.entries)
             {
                 if (e.line == line)
                 {
-                    rpe::log(LogLevel::Debug, cat, QStringLiteral("%1:%2: %3 shows nothing (no entity has it now)").arg(name).arg(line).arg(e.text));
+                    rpe::log(LogLevel::Trace, cat, QStringLiteral("%1:%2: %3 shows nothing (no entity has it now)").arg(name).arg(line).arg(e.text));
                     break;
                 }
             }
@@ -1552,43 +1565,137 @@ namespace rpe
     void PinnedPropertiesWidget::_updateFooter()
     {
         _noteLogState();
-        QStringList text;
+        // What needs fixing (no file, malformed lines) in the normal text colour;
+        // lines no entity has now, and session pins waiting, dimmed: with entities
+        // coming and going they're often there and aren't a fault.
+        QStringList fix;
+        QStringList quiet;
         QStringList tip;
         if (!_pinListPath.isEmpty())
         {
             tip << QDir::toNativeSeparators(_pinListPath);
             if (!_pinListFileOk)
             {
-                text << tr("Pin list file not found");
+                fix << tr("Pin list file not found");
             }
             else
             {
+                int malformed = 0;
+                int absent = 0;
                 const QVector<PinListEntry> missing = unmatchedPinListLines();
-                if (!missing.isEmpty())
-                {
-                    text << (missing.size() == 1 ? tr("1 line not found") : tr("%1 lines not found").arg(missing.size()));
-                }
                 for (const PinListEntry& e : missing)
                 {
+                    ++(e.valid ? absent : malformed);
                     tip << (e.valid ? tr("Line %1: %2").arg(e.line).arg(e.text)
                                     : tr("Line %1: %2  (%3)").arg(e.line).arg(e.text, e.error));
+                }
+                if (malformed > 0)
+                {
+                    fix << (malformed == 1 ? tr("1 malformed line") : tr("%1 malformed lines").arg(malformed));
+                }
+                if (absent > 0)
+                {
+                    quiet << (absent == 1 ? tr("1 line not found") : tr("%1 lines not found").arg(absent));
                 }
             }
         }
         const int waiting = waitingPinCount();
         if (waiting > 0)
         {
-            text << (waiting == 1 ? tr("1 session pin waiting for its entity") : tr("%1 session pins waiting for their entity").arg(waiting));
+            quiet << (waiting == 1 ? tr("1 session pin waiting for its entity") : tr("%1 session pins waiting for their entity").arg(waiting));
             tip << tr("A session pin whose entity was deleted moves to the next entity created with the same kind of component.");
         }
-        if (text.isEmpty())
+        if (fix.isEmpty() && quiet.isEmpty())
         {
             _footer->hide();
             return;
         }
-        _footer->setText(text.join(QStringLiteral(" \u00b7 ")));
+        const bool dim = fix.isEmpty();
+        if (_footer->property("rpeDim").toBool() != dim || _footer->styleSheet().isEmpty())
+        {
+            _footer->setProperty("rpeDim", dim);
+            _styleFooter();
+        }
+        _footer->setText((fix + quiet).join(QStringLiteral(" \u00b7 ")));
         _footer->setToolTip(tip.join(QLatin1Char('\n')));
         _footer->show();
+    }
+
+    void PinnedPropertiesWidget::_styleFooter()
+    {
+        QString css = QStringLiteral("padding: 1px 4px;");
+        if (_footer->property("rpeDim").toBool())
+        {
+            const QPalette& pal = palette();
+            const QColor c = mix(pal.color(QPalette::Window), pal.color(QPalette::WindowText), 0.55);
+            css += QStringLiteral(" color: %1;").arg(c.name());
+        }
+        _footer->setStyleSheet(css);
+    }
+
+    // The "more" button's three dots, drawn (U+22EF is a few pixels in most fonts).
+    void PinnedPropertiesWidget::_styleFileButton()
+    {
+        const int h = qMax(12, fontMetrics().height());
+        const qreal dpr = devicePixelRatioF();
+        QPixmap pm(QSize(h, h) * dpr);
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        {
+            QPainter p(&pm);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(_fileButton->palette().color(QPalette::ButtonText));
+            const qreal d = qMax<qreal>(2.5, h / 5.5); // dot diameter
+            const qreal gap = d * 0.9;
+            const qreal x0 = (h - (3 * d + 2 * gap)) / 2.0;
+            for (int i = 0; i < 3; ++i)
+            {
+                p.drawEllipse(QRectF(x0 + i * (d + gap), (h - d) / 2.0, d, d));
+            }
+        }
+        _fileButton->setIcon(QIcon(pm));
+        _fileButton->setIconSize(QSize(h, h));
+    }
+
+    void PinnedPropertiesWidget::showEvent(QShowEvent* event)
+    {
+        QWidget::showEvent(event);
+        _styleFileButton(); // polished now: the style sheet's colours are in
+        if (_timer->interval() != kPollMs)
+        {
+            _timer->setInterval(kPollMs);
+            pollNow(); // catch up at once
+        }
+        if (_logWaitsForShow)
+        {
+            _logWaitsForShow = false;
+            _logTimer->start(); // only what changed since it was last logged
+        }
+    }
+
+    void PinnedPropertiesWidget::hideEvent(QHideEvent* event)
+    {
+        QWidget::hideEvent(event);
+        // Hidden (a closed dock, another tab): nothing to show, so poll slowly. The
+        // channel keeps only the latest value per pin meanwhile.
+        _timer->setInterval(kHiddenPollMs);
+    }
+
+    void PinnedPropertiesWidget::changeEvent(QEvent* event)
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange)
+        {
+            if (_fileButton)
+            {
+                _styleFileButton();
+            }
+            if (_footer)
+            {
+                _styleFooter();
+            }
+        }
     }
 
     bool PinnedPropertiesWidget::isFromPinList(qulonglong entity, const QString& component, const QString& path) const
@@ -1894,7 +2001,10 @@ namespace rpe
         {
             f &= ~Qt::ItemIsEditable;
         }
-        item->setFlags(f);
+        if (f != item->flags())
+        {
+            item->setFlags(f); // (always repaints the whole row, so only on a change)
+        }
         _updating = was;
     }
 

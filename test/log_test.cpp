@@ -28,6 +28,8 @@
 #include <QLibrary>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QTimer>
 
 #include <atomic>
@@ -380,6 +382,7 @@ struct PinEnv
         logTimer = w.findChild<QTimer*>(QStringLiteral("pinListLogTimer"));
         if (logTimer)
             logTimer->setInterval(150); // 1 s in the app
+        w.show(); // a hidden widget logs nothing (see testPinListHidden)
     }
     ~PinEnv()
     {
@@ -434,9 +437,9 @@ static void testPinList()
     clearAll();
     env.w.setPinListFile(env.list);
     env.settle();
-    check("a file: which one (info)", count("rpe.pinlist", LogLevel::Info, QDir::toNativeSeparators(env.list)) == 1);
-    check("...how many lines (info)", count("rpe.pinlist", LogLevel::Info, "pins.txt: 2 lines read") == 1);
-    check("...no warnings", count("rpe.pinlist", LogLevel::Warning) == 0);
+    check("a file: one line, which one and how many lines (info)",
+          got("rpe.pinlist").size() == 1
+              && count("rpe.pinlist", LogLevel::Info, QStringLiteral("pin list file %1: 2 lines read").arg(QDir::toNativeSeparators(env.list))) == 1);
     dump("rpe.pinlist");
 
     // Saved again without a change, reloaded, the simulation running: nothing new.
@@ -451,8 +454,8 @@ static void testPinList()
     clearAll();
     env.save("FlightData.altitude\nFlightData.x | n | min=3 max=1\nnot a line\nFlightData.y | n | foo=1\n");
     env.settle();
-    check("malformed lines: one summary warning",
-          count("rpe.pinlist", LogLevel::Warning, "4 lines read, 3 malformed") == 1);
+    check("malformed lines: one summary warning (the host's file read again: by its name)",
+          count("rpe.pinlist", LogLevel::Warning, "pins.txt: 4 lines read, 3 malformed") == 1);
     check("...and one warning per line, with file:line, text and reason",
           count("rpe.pinlist", LogLevel::Warning, "pins.txt:2: FlightData.x | n | min=3 max=1 (min is above max)") == 1
               && count("rpe.pinlist", LogLevel::Warning, "pins.txt:3: not a line (not Component.field)") == 1
@@ -496,8 +499,9 @@ static void testPinList()
     clearAll();
     env.save("FlightData.altitude\n");
     env.settle();
-    check("read again: info", count("rpe.pinlist", LogLevel::Info, "can be read again") == 1);
-    check("...with its lines", count("rpe.pinlist", LogLevel::Info, "1 line read") == 1 && env.w.pinListFileOk());
+    check("read again: one info line, with its lines",
+          got("rpe.pinlist").size() == 1 && count("rpe.pinlist", LogLevel::Info, "can be read again") == 1
+              && count("rpe.pinlist", LogLevel::Info, "1 line read") == 1 && env.w.pinListFileOk());
 
     // Briefly gone while an editor saves (removed, then written again): nothing.
     clearAll();
@@ -520,21 +524,21 @@ static void testPinList()
     check("ten quick saves: one message, for the last content",
           got("rpe.pinlist").size() == 1 && count("rpe.pinlist", LogLevel::Info, "1 line read") == 1);
 
-    // Lines that show nothing: debug, never a warning.
+    // Lines that show nothing: trace, never a warning.
     clearAll();
     env.save("FlightData.altitude\nNoSuchComponent.x\nFlightData.no_field\n");
     env.settle();
-    check("lines that show nothing: debug only",
-          count("rpe.pinlist", LogLevel::Debug, "pins.txt:2: NoSuchComponent.x shows nothing") == 1
-              && count("rpe.pinlist", LogLevel::Debug, "pins.txt:3: FlightData.no_field shows nothing") == 1
-              && count("rpe.pinlist", LogLevel::Warning) == 0);
+    check("lines that show nothing: trace only",
+          count("rpe.pinlist", LogLevel::Trace, "pins.txt:2: NoSuchComponent.x shows nothing") == 1
+              && count("rpe.pinlist", LogLevel::Trace, "pins.txt:3: FlightData.no_field shows nothing") == 1
+              && count("rpe.pinlist", LogLevel::Debug) == 0 && count("rpe.pinlist", LogLevel::Warning) == 0);
     dump("rpe.pinlist");
     clearAll();
     env.pump(40);
     env.settle();
     check("...not again while they stay that way", got("rpe.pinlist").empty());
 
-    // Before the simulation made its entities every line shows nothing: debug
+    // Before the simulation made its entities every line shows nothing: trace
     // only, then nothing when they appear.
     {
         collect();
@@ -543,12 +547,12 @@ static void testPinList()
         clearAll();
         fresh.w.setPinListFile(fresh.list);
         fresh.settle();
-        const int earlyDebug = count("rpe.pinlist", LogLevel::Debug, "shows nothing");
+        const int earlyTrace = count("rpe.pinlist", LogLevel::Trace, "shows nothing");
         clearAll();
         fresh.world.entity("Late").set<FlightData>({ 2.0 });
         fresh.settle();
-        check("a line with no entity yet: debug, not a warning",
-              earlyDebug == 1 && count("rpe.pinlist", LogLevel::Warning) == 0);
+        check("a line with no entity yet: trace, not a warning",
+              earlyTrace == 1 && count("rpe.pinlist", LogLevel::Warning) == 0);
         check("...and nothing when the entity appears", got("rpe.pinlist").empty());
     }
 
@@ -558,9 +562,16 @@ static void testPinList()
     clearAll();
     env.w.setUserPinListFile(other);
     env.settle();
-    check("another file: which one, and its lines",
-          count("rpe.pinlist", LogLevel::Info, QDir::toNativeSeparators(other)) == 1
-              && count("rpe.pinlist", LogLevel::Info, "other.txt: 1 line read") == 1);
+    check("another file: one line, the whole path and its lines",
+          got("rpe.pinlist").size() == 1
+              && count("rpe.pinlist", LogLevel::Info, QDir::toNativeSeparators(other) + ": 1 line read") == 1);
+    clearAll();
+    env.save(""); // (the host's file, not in use)
+    writeFile(other, "FlightData.altitude\nFlightData.mach\n");
+    env.w.reloadPinList();
+    env.settle();
+    check("...read again: still the whole path (not the host's file)",
+          count("rpe.pinlist", LogLevel::Info, QDir::toNativeSeparators(other) + ": 2 lines read") == 1);
     clearAll();
     env.w.setUserPinListFile(QString());
     env.w.setPinListFile(QString());
@@ -571,9 +582,86 @@ static void testPinList()
     clearAll();
     env.w.setPinListFile(env.dir.path() + "/missing.txt");
     env.settle();
-    check("a file missing from the start: which one, then a warning",
-          count("rpe.pinlist", LogLevel::Info, "missing.txt") == 1
-              && count("rpe.pinlist", LogLevel::Warning, "can't read the pin list file") == 1);
+    check("a file missing from the start: one warning, with the whole path",
+          got("rpe.pinlist").size() == 1
+              && count("rpe.pinlist", LogLevel::Warning,
+                       "can't read the pin list file " + QDir::toNativeSeparators(env.dir.path() + "/missing.txt")) == 1);
+    rpe::setLogHandler({});
+}
+
+// The widget hidden (a closed dock): nothing logged meanwhile; shown again: only
+// what changed since it last logged, and nothing if it's where it was.
+static void testPinListHidden()
+{
+    printf("\n-- the pin list, hidden --\n");
+    collect();
+    PinEnv env;
+    if (!env.logTimer)
+        return;
+    rpe::TypeBridge::registerTypes<FlightData>();
+    env.world.entity("Jet_1").set<FlightData>({ 1.0 });
+    env.w.hide();
+    writeFile(env.list, "FlightData.altitude\n");
+    clearAll();
+    env.w.setPinListFile(env.list);
+    env.settle();
+    env.save("FlightData.altitude\nbad line\n");
+    env.settle();
+    check("hidden: nothing logged", got("rpe.pinlist").empty());
+    env.w.show();
+    env.settle();
+    check("shown: what it is now, once (one summary + the malformed line)",
+          got("rpe.pinlist").size() == 2 && count("rpe.pinlist", LogLevel::Warning, "2 lines read, 1 malformed") == 1
+              && count("rpe.pinlist", LogLevel::Warning, "pins.txt:2: bad line") == 1);
+
+    // Hidden and shown again, the file the same: nothing (a dock opened and closed).
+    clearAll();
+    for (int i = 0; i < 3; ++i)
+    {
+        env.w.hide();
+        env.pump(5);
+        env.w.show();
+        env.settle();
+    }
+    check("hidden and shown again, nothing changed: nothing", got("rpe.pinlist").empty());
+
+    // Changed and changed back while hidden: nothing either.
+    env.w.hide();
+    env.save("FlightData.altitude\n");
+    env.settle();
+    env.save("FlightData.altitude\nbad line\n");
+    env.settle();
+    env.w.show();
+    env.settle();
+    check("changed and back while hidden: nothing", got("rpe.pinlist").empty());
+
+    // Changed while hidden: that, once shown.
+    env.w.hide();
+    env.save("FlightData.altitude\n");
+    env.settle();
+    check("...changed while hidden: still nothing", got("rpe.pinlist").empty());
+    env.w.show();
+    env.settle();
+    check("...shown: the change", got("rpe.pinlist").size() == 1 && count("rpe.pinlist", LogLevel::Info, "pins.txt: 1 line read") == 1);
+
+    // Hidden, values still arrive (slower): shown, they're current at once.
+    env.w.hide();
+    env.world.entity("Jet_1").set<FlightData>({ 77.0 });
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < 600)
+    {
+        env.world.progress(0.016f);
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    env.world.progress(0.016f);
+    env.w.show();
+    QCoreApplication::processEvents();
+    bool current = false;
+    for (QTreeWidgetItemIterator it(env.w.findChild<QTreeWidget*>()); *it; ++it)
+        current = current || (*it)->text(1) == "77";
+    check("shown again: the value is current", current);
     rpe::setLogHandler({});
 }
 
@@ -608,6 +696,7 @@ int main(int argc, char** argv)
     testPlugin();
     testMirror();
     testPinList();
+    testPinListHidden();
     testSettings();
     rpe::setLogHandler({});
     qInstallMessageHandler(nullptr);

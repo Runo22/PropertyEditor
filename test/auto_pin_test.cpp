@@ -380,7 +380,7 @@ static void testNotFound()
         w.setPinListFile(f);
         check("without a simulation only malformed lines count",
               w.unmatchedPinListLines().size() == 1 && w.unmatchedPinListLines()[0].line == 2
-                  && footer->isVisibleTo(&w) && footer->text() == "1 line not found");
+                  && footer->isVisibleTo(&w) && footer->text() == "1 malformed line" && !footer->property("rpeDim").toBool());
         check("...the tooltip says why", footer->toolTip().contains("Line 2: not a field line") && footer->toolTip().contains("not Component.field"));
         w.setPinListFile(dir.path() + "/missing.txt");
         check("a file that isn't there says so", footer->isVisibleTo(&w) && footer->text() == "Pin list file not found"
@@ -394,6 +394,7 @@ static void testNotFound()
     rpe::TypeBridge::registerTypes<FlightData>();
     env.setList("[Flight]\nFlightData.altitude\nFlightDta.altitude\nFlightData.altitud\nFlightData.mode\n");
     check("typos are reported", env.waitFor([&] { return env.footerText() == "2 lines not found"; }));
+    check("...dimmed (lines no entity has now: not a fault)", env.footer->property("rpeDim").toBool());
     check("...with their line numbers and text",
           env.footer->toolTip().contains("Line 3: FlightDta.altitude") && env.footer->toolTip().contains("Line 4: FlightData.altitud")
               && !env.footer->toolTip().contains("Line 2:"));
@@ -750,7 +751,7 @@ static void testGroupsNamesLimits()
     env.setList("FlightData.altitude | Alt | min=7 max=3\n");
     env.pump(3);
     check("a malformed line: its error in the footer's tooltip",
-          env.footerText() == "1 line not found" && env.footer->toolTip().contains("min is above max"));
+          env.footerText() == "1 malformed line" && env.footer->toolTip().contains("min is above max"));
 }
 
 // ── 3c. "@" blocks and combo=… on live entities ─────────────────────────────────

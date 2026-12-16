@@ -316,7 +316,17 @@ namespace rpe
         void _onAddPair(qulonglong relation, qulonglong target, const QString& targetPath);
         void _onRemoveComponent(const QString& name);
 
+    protected:
+        // Hidden (a closed dock, another tab): the timers slow down to kHiddenPollMs;
+        // shown again: their set intervals, and one poll at once.
+        void showEvent(QShowEvent* event) override;
+        void hideEvent(QHideEvent* event) override;
+
     private:
+        static constexpr int kHiddenPollMs = 250;
+        bool _hiddenSlow = false; // hidden after having been shown
+        void _applyTimerIntervals();
+
         // ── Search all components ────────────────────────────────────────────────
         // The property filter, applied to every component of the selected entity:
         // a match count per component in the list while the filter has text, and —

@@ -255,6 +255,9 @@ namespace rpe
 
     protected:
         bool eventFilter(QObject* watched, QEvent* event) override;
+        void showEvent(QShowEvent* event) override;
+        void hideEvent(QHideEvent* event) override;
+        void changeEvent(QEvent* event) override;
 
     private slots:
         void _onContextMenu(const QPoint& pos);
@@ -304,6 +307,8 @@ namespace rpe
         void _usePinListPath();
         void _watchPinListFile();
         void _updateFooter();
+        void _styleFooter();     // dim when it only says what isn't there now
+        void _styleFileButton(); // the "more" button's dots, in the button's colour
         void _noteLogState(); // the footer's state changed: log it once it settles
         void _flushLog();     // log what changed since the last time
         void _takeTargets(const QVector<MirrorChannel::AutoPinTarget>& targets);
@@ -346,6 +351,8 @@ namespace rpe
         QTreeWidget* _tree = nullptr;
         QLabel* _footer = nullptr;
         QTimer* _timer = nullptr;
+        static constexpr int kPollMs = 33;        // shown: ~30 Hz
+        static constexpr int kHiddenPollMs = 250; // hidden: pins and targets still kept up
         QTimer* _saveTimer = nullptr;
 
         QVector<ManualPin> _manual;
@@ -359,16 +366,19 @@ namespace rpe
         bool _pinListFileOk = true; // the file could be read (or no file is set)
         // Logging (rpe::log, category "rpe.pinlist"): the state is logged when it has
         // been the same for a moment (an editor saving may remove the file briefly),
-        // and only what changed since it was last logged.
+        // and only what changed since it was last logged. Not while the widget is
+        // hidden (a closed dock): what changed meanwhile is logged when it's shown
+        // (nothing if it's back where it was).
         struct LogState
         {
             QString path;
+            bool isDefault = false; // the host's file (logged by its name only once known)
             bool fileOk = true;
             QVector<PinListEntry> entries;
             QVector<int> unmatched; // lines of valid entries that show nothing
             bool operator==(const LogState& o) const
             {
-                return path == o.path && fileOk == o.fileOk && entries == o.entries && unmatched == o.unmatched;
+                return path == o.path && isDefault == o.isDefault && fileOk == o.fileOk && entries == o.entries && unmatched == o.unmatched;
             }
             bool operator!=(const LogState& o) const
             {
@@ -378,6 +388,7 @@ namespace rpe
         LogState _logPending;
         LogState _logged;
         bool _loggedOnce = false;
+        bool _logWaitsForShow = false; // a change came while hidden
         QTimer* _logTimer = nullptr;
         QFileSystemWatcher* _watcher = nullptr;
         QTimer* _reloadTimer = nullptr;
