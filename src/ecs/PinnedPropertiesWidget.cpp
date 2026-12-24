@@ -1,7 +1,7 @@
 #include "rpe/ecs/PinnedPropertiesWidget.h"
 
 #include "rpe/core/Log.h"
-#include "rpe/core/EditorHints.h"
+#include "rpe/core/HintReader.h"
 #include "rpe/core/NamedElement.h"
 #include "rpe/core/ReadOnly.h"
 #include "rpe/core/RttrBridge.h"
@@ -160,9 +160,25 @@ namespace rpe
             return TypeRenderer::rawType(t);
         }
 
+        // The type of a container's elements (a map's values), as far as RTTR knows it
+        // without one: vector<T, …>, array<T, N>, map<K, V, …>. Invalid otherwise.
+        rttr::type elementType(rttr::type tIn)
+        {
+            const rttr::type t = TypeRenderer::rawType(tIn);
+            const auto args = t.get_template_arguments();
+            auto it = args.begin();
+            if (t.is_associative_container() && it != args.end())
+            {
+                ++it;
+            }
+            const bool container = t.is_sequential_container() || t.is_associative_container();
+            return container && it != args.end() ? *it : rttr::type::get_by_name(std::string());
+        }
+
         // The pinned leaf's RTTR metadata (rpe::hint::Label / Min / Max / Step /
         // Decimals), for the row's name and the editor's limits where the pin list
-        // file says nothing.
+        // file says nothing — and its unit: as in the property grid, the one of the
+        // struct / array it is in when it has none (also of an array's element).
         void readLeafMetadata(const MirrorChannel::PinKey& k, PinnedPropertiesWidget::Row& row)
         {
             rttr::type t = TypeBridge::resolveByName(k.component.toStdString());
@@ -171,47 +187,38 @@ namespace rpe
                 return;
             }
             const QStringList segs = bridge::splitPath(k.path);
+            bool inElement = false;
             for (int i = 0; i < segs.size(); ++i)
             {
                 if (segs[i].startsWith(QLatin1Char('[')) || segs[i].startsWith(QLatin1Char('{')))
                 {
-                    return; // an element's own metadata isn't walked here
+                    t = elementType(t);
+                    if (!t.is_valid())
+                    {
+                        return;
+                    }
+                    inElement = true;
+                    continue;
                 }
                 const rttr::property p = TypeRenderer::rawType(t).get_property(segs[i].toStdString());
                 if (!p.is_valid())
                 {
                     return;
                 }
-                if (i + 1 < segs.size())
+                if (const QString units = hint::readString(p, hint::Units); !units.isEmpty())
+                {
+                    row.metaUnits = units;
+                }
+                if (i + 1 < segs.size() || inElement) // (an element's field: only its unit)
                 {
                     t = p.get_type();
                     continue;
                 }
-                const auto number = [&](hint::Key key) -> std::optional<double> {
-                    const rttr::variant m = p.get_metadata(key);
-                    bool ok = false;
-                    const double v = m.is_valid() ? m.to_double(&ok) : 0.0;
-                    return ok ? std::optional<double>(v) : std::nullopt;
-                };
-                const rttr::variant label = p.get_metadata(hint::Label);
-                if (label.is_valid())
-                {
-                    if (label.get_type() == rttr::type::get<const char*>())
-                    {
-                        const char* c = label.get_value<const char*>();
-                        row.metaLabel = c ? QString::fromUtf8(c) : QString();
-                    }
-                    else
-                    {
-                        bool ok = false;
-                        const std::string str = label.to_string(&ok);
-                        row.metaLabel = ok ? QString::fromStdString(str) : QString();
-                    }
-                }
-                row.metaMin = number(hint::Min);
-                row.metaMax = number(hint::Max);
-                row.metaStep = number(hint::Step);
-                if (const auto d = number(hint::Decimals))
+                row.metaLabel = hint::readString(p, hint::Label);
+                row.metaMin = hint::readNumber(p, hint::Min);
+                row.metaMax = hint::readNumber(p, hint::Max);
+                row.metaStep = hint::readNumber(p, hint::Step);
+                if (const auto d = hint::readNumber(p, hint::Decimals))
                 {
                     row.metaDecimals = int(*d);
                 }
@@ -264,7 +271,7 @@ namespace rpe
             }
             if (t.is_arithmetic())
             {
-                return v.to_double(ok);
+                return TypeRenderer::toDouble(v, ok);
             }
             return 0.0;
         }
@@ -285,8 +292,8 @@ namespace rpe
             {
                 return rttr::variant();
             }
-            rttr::variant v(d);
-            return v.convert(t) ? v : rttr::variant();
+            const rttr::variant v = bridge::coerce(rttr::variant(d), t);
+            return v.get_type() == t ? v : rttr::variant();
         }
 
         // Where a value is in a combo=… list (-1: not there). With a tolerance: a
@@ -446,6 +453,7 @@ namespace rpe
                 hints.max = row->effMax();
                 hints.step = row->step ? row->step : row->metaStep;
                 hints.decimals = row->decimals ? row->decimals : row->metaDecimals;
+                hints.units = row->metaUnits;
                 QWidget* editor = varedit::makeEditor(t, QString(), hints, parent);
                 if (editor)
                 {
@@ -669,6 +677,10 @@ namespace rpe
         _logTimer->setObjectName(QStringLiteral("pinListLogTimer")); // tests shorten it
         _logTimer->setSingleShot(true);
         _logTimer->setInterval(1000);
+        _unconfirmedTimer = new QTimer(this);
+        _unconfirmedTimer->setSingleShot(true);
+        _unconfirmedTimer->setInterval(1000);
+        connect(_unconfirmedTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::_dropUnconfirmed);
         connect(_logTimer, &QTimer::timeout, this, &PinnedPropertiesWidget::_flushLog);
         // Not restarted by every event: a busy folder (logs, temp files) would put
         // the reload off for as long as it stays busy.
@@ -696,6 +708,13 @@ namespace rpe
         TypeUseScope scope;
         _lastValues.clear();
         _orphanValues.clear();
+        // Destroyed while visible, QWidget's destructor hides it first, and the tree
+        // then lays its columns out once more — our members are gone by then.
+        _tree->removeEventFilter(this);
+        for (QObject* child : findChildren<QObject*>())
+        {
+            child->disconnect(this);
+        }
     }
 
     void PinnedPropertiesWidget::_setupUi()
@@ -994,6 +1013,7 @@ namespace rpe
         if (_channel)
         {
             _pinsGeneration = _channel->setPins(pins());
+            _channel->setPinValuesPaused(_pinsGeneration, !isVisible());
         }
     }
 
@@ -1828,6 +1848,7 @@ namespace rpe
             _timer->setInterval(kPollMs);
             pollNow(); // catch up at once
         }
+        _pauseValues(false);
         if (_logWaitsForShow)
         {
             _logWaitsForShow = false;
@@ -1838,9 +1859,54 @@ namespace rpe
     void PinnedPropertiesWidget::hideEvent(QHideEvent* event)
     {
         QWidget::hideEvent(event);
-        // Hidden (a closed dock, another tab): nothing to show, so poll slowly. The
-        // channel keeps only the latest value per pin meanwhile.
+        // Hidden (a closed dock, another tab): nothing to show, so poll slowly — what
+        // the rows are is still followed — and leave the values alone meanwhile.
         _timer->setInterval(kHiddenPollMs);
+        _pauseValues(true);
+    }
+
+    void PinnedPropertiesWidget::_pauseValues(bool paused)
+    {
+        _unconfirmedTimer->stop();
+        _unconfirmed.clear();
+        if (!_channel)
+        {
+            return;
+        }
+        _channel->setPinValuesPaused(_pinsGeneration, paused);
+        if (!paused)
+        {
+            // The values shown are from before; the simulation sends every one again,
+            // within a frame. What it doesn't (it isn't running) isn't known.
+            for (auto it = _rows.cbegin(); it != _rows.cend(); ++it)
+            {
+                if (it->missing || it->text != placeholderText())
+                {
+                    _unconfirmed.insert(it.key());
+                }
+            }
+            _unconfirmedTimer->start();
+        }
+    }
+
+    void PinnedPropertiesWidget::_dropUnconfirmed()
+    {
+        TypeUseScope scope; // _lastValues may hold a plugin's values
+        const QSet<QString> keys = _unconfirmed;
+        _unconfirmed.clear();
+        for (const QString& k : keys)
+        {
+            const auto row = _rows.find(k);
+            if (row == _rows.end() || k == _editingKey)
+            {
+                continue;
+            }
+            _lastValues.remove(k);
+            row->missing = false;
+            row->text = placeholderText();
+            row->suffix.clear();
+            _showRowValue(*row);
+        }
     }
 
     void PinnedPropertiesWidget::changeEvent(QEvent* event)
@@ -2058,23 +2124,7 @@ namespace rpe
                     _orphanValues.insert(it.key(), it.value()); // its row may come with the next targets
                     continue;
                 }
-                const MirrorChannel::PinValue& u = it.value();
-                row->missing = u.missing;
-                if (!u.missing)
-                {
-                    if (!row->whole && TypeRenderer::isExpandable(u.value.get_type()))
-                    {
-                        _markWhole(*row, u.value.get_type());
-                    }
-                    row->text = valueText(*row, u.value, u.text);
-                    _lastValues.insert(it.key(), u.value);
-                }
-                else
-                {
-                    row->text = QStringLiteral("\u2014");
-                    _lastValues.remove(it.key());
-                }
-                _showRowValue(*row);
+                _takeValue(it.key(), *row, it.value());
             }
         }
         if (setChanged || changed)
@@ -2105,7 +2155,7 @@ namespace rpe
         const int col = cell->second;
         const bool was = _updating;
         _updating = true;
-        item->setText(col, row.text);
+        item->setText(col, row.shown());
         QString tip = row.readOnly;
         if (waitingForValue(row, k, _lastValues))
         {
@@ -2126,7 +2176,7 @@ namespace rpe
             if (v.is_valid() && TypeRenderer::rawType(v.get_type()).is_arithmetic())
             {
                 bool ok = false;
-                const double d = v.to_double(&ok);
+                const double d = TypeRenderer::toDouble(v, &ok);
                 if (ok && ((lo && d < *lo) || (hi && d > *hi)))
                 {
                     fg = QBrush(QColor(0xE5, 0x48, 0x4D));
@@ -2557,32 +2607,40 @@ namespace rpe
             // overwriting the cell would commit/close (and delete) the editor
             // mid-edit — losing a value being picked from a modal file/color dialog.
             // _showRowValue skips that cell; it's shown when the editor closes.
-            if (u.missing)
-            {
-                // The path doesn't resolve now (the array got shorter, the key went):
-                // no stale value, no editor, until it's back.
-                row->missing = true;
-                row->text = QStringLiteral("\u2014");
-                _lastValues.remove(k);
-                _showRowValue(*row);
-                continue;
-            }
-            row->missing = false;
-            if (!row->whole && TypeRenderer::isExpandable(u.value.get_type()))
-            {
-                _markWhole(*row, u.value.get_type());
-            }
-            // The text made on the simulation thread when it came with one: a
-            // string_view in the copy points into that thread's memory.
-            row->text = valueText(*row, u.value, u.text);
-            _lastValues.insert(k, u.value); // under pollNow's read section
-            _showRowValue(*row);
+            _takeValue(k, *row, u); // under pollNow's read section
         }
         // Bound the orphans: a value whose row never came (a stale target).
         if (_orphanValues.size() > 4096)
         {
             _orphanValues.clear();
         }
+    }
+
+    void PinnedPropertiesWidget::_takeValue(const QString& key, Row& row, const MirrorChannel::PinValue& u)
+    {
+        _unconfirmed.remove(key);
+        row.missing = u.missing;
+        if (u.missing)
+        {
+            // The path doesn't resolve now (the array got shorter, the key went): no
+            // stale value, no editor, until it's back.
+            row.text = QStringLiteral("\u2014");
+            row.suffix.clear();
+            _lastValues.remove(key);
+        }
+        else
+        {
+            if (!row.whole && TypeRenderer::isExpandable(u.value.get_type()))
+            {
+                _markWhole(row, u.value.get_type());
+            }
+            // The text made on the simulation thread when it came with one: a
+            // string_view in the copy points into that thread's memory.
+            row.text = valueText(row, u.value, u.text);
+            row.suffix = TypeRenderer::withUnits(QString(), u.value, row.metaUnits);
+            _lastValues.insert(key, u.value);
+        }
+        _showRowValue(row);
     }
 
     void PinnedPropertiesWidget::_commitValueEdit(const QString& key, const rttr::variant& v)
@@ -2598,6 +2656,7 @@ namespace rpe
             TypeUseScope scope; // the display value is the property's own type (an enum)
             const rttr::variant shownValue = bridge::coerce(v, pinLeafType(&row.value(), key, _lastValues));
             row->text = valueText(*row, shownValue, TypeRenderer::toDisplayString(shownValue));
+            row->suffix = TypeRenderer::withUnits(QString(), shownValue, row->metaUnits);
         }
         const QString editing = _editingKey;
         _editingKey.clear(); // so the echo shows
@@ -2630,7 +2689,7 @@ namespace rpe
             connect(menu.addAction(tr("Copy value")), &QAction::triggered, this, [r] { QApplication::clipboard()->setText(r.text); });
             connect(menu.addAction(tr("Copy name")), &QAction::triggered, this, [name] { QApplication::clipboard()->setText(name); });
             connect(menu.addAction(tr("Copy \"name = value\"")), &QAction::triggered, this,
-                    [name, r] { QApplication::clipboard()->setText(name + QStringLiteral(" = ") + r.text); });
+                    [name, r] { QApplication::clipboard()->setText(name + QStringLiteral(" = ") + r.shown()); });
             menu.addSeparator();
             // A row from the pin list file goes away by deleting its line there.
             if (r.rule < 0)

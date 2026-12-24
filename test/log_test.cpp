@@ -644,7 +644,7 @@ static void testPinListHidden()
     env.settle();
     check("...shown: the change", got("rpe.pinlist").size() == 1 && count("rpe.pinlist", LogLevel::Info, "pins.txt: 1 line read") == 1);
 
-    // Hidden, values still arrive (slower): shown, they're current at once.
+    // Hidden, the values aren't read: shown, they're current with the next frame.
     env.w.hide();
     env.world.entity("Jet_1").set<FlightData>({ 77.0 });
     QElapsedTimer t;
@@ -655,9 +655,8 @@ static void testPinListHidden()
         QCoreApplication::processEvents();
         QThread::msleep(10);
     }
-    env.world.progress(0.016f);
     env.w.show();
-    QCoreApplication::processEvents();
+    env.pump();
     bool current = false;
     for (QTreeWidgetItemIterator it(env.w.findChild<QTreeWidget*>()); *it; ++it)
         current = current || (*it)->text(1) == "77";

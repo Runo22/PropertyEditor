@@ -143,10 +143,22 @@ namespace rpe::bridge
             using rttr::type;
             bool ok = false;
 
-            // Normalize sources the converter table doesn't know either (long long /
-            // unsigned long long are distinct from the fixed-width typedefs on LP64).
+            // Normalize sources the converter table doesn't know either: long long is
+            // distinct from the fixed-width typedefs on LP64, long is on Windows.
             rttr::variant value = valueIn;
-            if (value.get_type() == type::get<long long>())
+            if (value.get_type() == type::get<long>())
+            {
+                value = static_cast<int64_t>(valueIn.get_value<long>());
+            }
+            else if (value.get_type() == type::get<unsigned long>())
+            {
+                value = static_cast<uint64_t>(valueIn.get_value<unsigned long>());
+            }
+            else if (value.get_type() == type::get<long double>())
+            {
+                value = static_cast<double>(valueIn.get_value<long double>());
+            }
+            else if (value.get_type() == type::get<long long>())
             {
                 value = static_cast<int64_t>(valueIn.get_value<long long>());
             }
@@ -169,6 +181,11 @@ namespace rpe::bridge
             {
                 const auto v = value.to_double(&ok);
                 return ok ? rttr::variant(v) : rttr::variant();
+            }
+            if (raw == type::get<long double>())
+            {
+                const auto v = value.to_double(&ok);
+                return ok ? rttr::variant(static_cast<long double>(v)) : rttr::variant();
             }
 
             rttr::variant out;

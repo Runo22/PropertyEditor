@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-24 (review of the whole repo on branch `claude/vigilant-knuth-x82dhh`: value safety, component identity, mirror handover, shared RTTR)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-24 (review of the whole repo on branch `claude/vigilant-knuth-x82dhh`: value safety, component identity, mirror handover, shared RTTR; then units, sections, enum labels, paused hidden pins)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -8,7 +8,7 @@ session.
 | Branch | State |
 |---|---|
 | `master` | Default and integration branch (`main` no longer exists). Has everything below. |
-| `claude/vigilant-knuth-x82dhh` | `master` + the 2026-12-24 review (below). Not merged yet. |
+| `claude/vigilant-knuth-x82dhh` | `master` + the 2026-12-24 review and the display hints (below). Not merged yet; the user builds it on Windows first. |
 | `reflectgen` | `master` + the reflection generator (`tools/reflectgen`). Kept in sync by merging `master` into it. |
 | `claude/laughing-fermi-4q2r5l`, `new-features` | Fully contained in `master`. Safe to delete (not deleted yet). |
 
@@ -205,9 +205,9 @@ The user wants rpe's messages in their own spdlog-based logger. See
     dedup, and the GUI poll (~3 ms for 800 changed values).
   - `RPE_SCALE_FRAMES=<n>` runs the test for a fixed number of frames
     (profiling).
-- Not done (perf): the producer still mirrors pins while the widget is hidden
-  (a channel pause flag); any target change rebuilds the whole tree (the
-  selected row is selected again).
+- Not done (perf): any target change rebuilds the whole tree (the selected row
+  is selected again). (The producer mirroring pins for a hidden widget: done
+  2026-12-24, below.)
 - Linux (GCC 13): 84/84. `rpe_log_test` clean under ThreadSanitizer;
   `rpe_log_test`, `rpe_log_unload_test`, `rpe_auto_pin_test`, `rpe_pinned_test`
   clean under ASan+UBSan (LSan: only Qt's offscreen plugin); after the
@@ -261,6 +261,47 @@ shown by a test that fails on the old code first. New tests:
   `flecs_suspend_readonly`, when a component is registered right after
   `set_threads`). Not checked: Windows, the real app.
 
+## Done: units, sections, enum labels, small numbers, paused pins (2026-12-24)
+
+The three questions left by the review, all approved by the user. User docs:
+[editor-hints.md](editor-hints.md#units). New tests: `rpe_display_hints_test`,
+`rpe_hidden_pins_test`; `rpe_feature_shot` writes `<prefix>_hints.png` and
+`_hints_dark.png`.
+
+- **`hint::Units`, `hint::Category`, `"<Enumerator>.DisplayName"` / `".Tooltip"`**
+  (EXPANSION.md §2.1–2.3). Decisions:
+  - All display only. Paths, pins, the pin list and "Copy value" don't change; the
+    filter searches the number without its unit. `TypeRenderer::keyString` is the
+    text that identifies a value (map keys, element names), `toDisplayString` the
+    one people read.
+  - A section is a synthetic `PropertyNode` (`isCategory()`); its path (with a
+    `0x1E` character) only identifies the row for expand / collapse. Code that
+    walks a struct's fields uses `PropertyNode::eachField`, which looks through
+    sections. A type without categories has exactly the tree it had.
+  - The enum keys are string literals on purpose: RTTR compares those by text (a
+    probe confirmed it), only `const char*` constants by address.
+- **Small numbers.** `0.0002` showed as `0`. A value below the last shown digit gets
+  up to 6 decimals, in the grid, the pinned properties and the spin boxes (which
+  round to what they show, so Enter without a change writes nothing).
+  `floatingText` / `decimals=` / a `Decimals` hint are kept to exactly.
+- **Hidden pinned properties** pause the values (`MirrorChannel::setPinValuesPaused`,
+  tied to the `setPins` generation): the producer reads none, but still follows
+  rules, replacements and pin edits. Shown again, all of them are sent; what isn't
+  confirmed within 1 s (simulation standing still) becomes "…".
+- **Found on the way:** `long` / `unsigned long` fields on Windows (`long long` on
+  Linux) showed their type's name instead of the value, since RTTR's converter
+  knows only one of the two 64-bit spellings, and an edit of such a field was
+  dropped as "unchanged" — `TypeRenderer::toDouble`, `bridge::coerce`; also
+  `long double`. An enum value no enumerator has showed the
+  type's name too, the same for each, so the mirror missed changes between them:
+  now its number.
+  And a pinned-properties window destroyed while visible touched its own members
+  after their destruction (found by UBSan).
+- `rpe_demo` shows units, sections and enum labels.
+- Checked on Linux (GCC 13, Qt 5.15): 87/87 in Release and under ASan+UBSan; the
+  pin, mirror, hints and log tests clean under ThreadSanitizer. Not checked:
+  Windows, the real app.
+
 ## Open / waiting on the user
 
 1. **Try the pin list in the real app** (Windows): the host passes its file
@@ -268,7 +309,7 @@ shown by a test that fails on the old code first. New tests:
    session pins; convert the real TOML files with `toml2pins.py`. (The old "auto-pin rules gone after restart" report is moot:
    the rules are the file now.)
 2. **Build on Windows with the shared RTTR** (the new default) and run the
-   tests: the 40 failures should be gone. If the real app defines its own RTTR
+   tests (87): the 40 failures should be gone. If the real app defines its own RTTR
    target, it must be the shared one too.
 3. Delete the two merged branches (above) if the user confirms.
 4. On `reflectgen`, later (see `tools/reflectgen/NOTES-pinned-properties.md`):
@@ -290,7 +331,7 @@ shown by a test that fails on the old code first. New tests:
     (`-DFETCHCONTENT_SOURCE_DIR_FLECS=…` for a local flecs checkout).
   - Every `rpe_*` executable is a test, except `*_shot`, `rpe_demo`,
     `rpe_makeicons`, `rpe_screenshot` and `rpe_mirror_bench`.
-  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 85
+  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 87
     executables and should all pass.
   - Tests must not write to the user's settings. They point QSettings and
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.

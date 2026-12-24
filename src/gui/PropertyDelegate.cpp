@@ -44,6 +44,7 @@ namespace rpe
                 h.decimals = v.toInt();
             }
             h.flags = i.data(FlagsRole).toBool();
+            h.units = i.data(UnitsRole).toString();
             return h;
         }
 
@@ -344,7 +345,7 @@ namespace rpe
                 TypeRenderer::unwrap(_model->index(i, 1, row).data(RttrVariantRole).value<rttr::variant>());
             if (v.is_valid())
             {
-                ve->setValue(i, v.to_double());
+                ve->setValue(i, TypeRenderer::toDouble(v));
             }
             opening << ve->value(i); // what the box SHOWS (after range clamping)
         }

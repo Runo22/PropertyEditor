@@ -189,8 +189,13 @@ namespace rpe
     private:
         void _setupUi();
         void _pushExpansionState();
-        // Every shown row that has children, with its property path.
-        void _forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn) const;
+        // Every shown row that has children (`under` and below it, or all), with its
+        // property path.
+        void _forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn,
+                               const QModelIndex& under = {}) const;
+        void _openCategories(const QModelIndex& under = {});
+        static bool _isTopLevel(const QModelIndex& idx);
+        void _expandTopLevel();
         // Rows the user collapsed by hand, per bound type name (see
         // expandAllExceptCollapsed).
         QHash<QString, QSet<QString>> _collapsedByType;

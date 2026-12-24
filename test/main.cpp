@@ -69,7 +69,9 @@ RTTR_REGISTRATION
     registration::enumeration<Shape>("Shape")(
         value("Circle", Shape::Circle),
         value("Square", Shape::Square),
-        value("Triangle", Shape::Triangle));
+        value("Triangle", Shape::Triangle),
+        metadata("Square.DisplayName", "Square (4 sides)"),
+        metadata("Triangle.DisplayName", "Triangle (3 sides)"));
 
     registration::class_<Vec3>("Vec3")
         .property("x", &Vec3::x)
@@ -77,28 +79,28 @@ RTTR_REGISTRATION
         .property("z", &Vec3::z);
 
     registration::class_<Transform>("Transform")
-        .property("position", &Transform::position)
-        .property("rotation", &Transform::rotation)
+        .property("position", &Transform::position)(metadata(rpe::hint::Units, "m"))
+        .property("rotation", &Transform::rotation)(metadata(rpe::hint::Units, "\xC2\xB0")) // the degree sign, UTF-8
         .property("scale", &Transform::scale)(
             metadata(rpe::hint::Min, 0.0), metadata(rpe::hint::Max, 100.0), metadata(rpe::hint::Step, 0.1), metadata(rpe::hint::Decimals, 3));
 
     registration::class_<Material>("Material")
         .property("tint", &Material::tint)(
-            metadata(rpe::hint::Editor, rpe::editor::Color))
+            metadata(rpe::hint::Editor, rpe::editor::Color), metadata(rpe::hint::Category, "Surface"))
         .property("roughness", &Material::roughness)(
-            metadata(rpe::hint::Min, 0.0), metadata(rpe::hint::Max, 1.0), metadata(rpe::hint::Step, 0.05), metadata(rpe::hint::Decimals, 3))
+            metadata(rpe::hint::Min, 0.0), metadata(rpe::hint::Max, 1.0), metadata(rpe::hint::Step, 0.05), metadata(rpe::hint::Decimals, 3), metadata(rpe::hint::Category, "Surface"))
         .property("texturePath", &Material::texturePath)(
             metadata(rpe::hint::Editor, rpe::editor::FilePath),
-            metadata(rpe::hint::Label, "Texture"))
+            metadata(rpe::hint::Label, "Texture"), metadata(rpe::hint::Category, "Surface"))
         .property("shape", &Material::shape)
         .property("weights", &Material::weights);
 
     registration::class_<Physics>("Physics")
-        .property("velocity", &Physics::velocity)
-        .property("mass", &Physics::mass)(metadata(rpe::hint::Min, 0.0))
+        .property("velocity", &Physics::velocity)(metadata(rpe::hint::Units, "m/s"), metadata(rpe::hint::Category, "Motion"))
+        .property("mass", &Physics::mass)(metadata(rpe::hint::Min, 0.0), metadata(rpe::hint::Units, "kg"))
         .property("isStatic", &Physics::isStatic)
         .property("tag", &Physics::tag)
-        .property("forces", &Physics::forces);
+        .property("forces", &Physics::forces)(metadata(rpe::hint::Units, "N"), metadata(rpe::hint::Category, "Motion"));
 }
 
 // ── Tab 1: ECS browser (only when the flecs layer is built) ───────────────────

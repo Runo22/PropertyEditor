@@ -382,6 +382,12 @@ namespace rpe
         // Replace the full pin set (atomic swap; the producer reads it next pump).
         // Returns this set's generation, for releasePins.
         quint64 setPins(const QVector<PinKey>& pins);
+        // While paused the producer reads no pin values: neither the pins' nor the
+        // auto-pin rules'. Everything else goes on — rules resolve to targets, gone
+        // pins are reported, queued edits are applied. Every value is sent again on
+        // resuming. For a consumer nobody sees; it goes with the pin set of that
+        // generation: setPins starts unpaused, and a newer set isn't affected.
+        void setPinValuesPaused(quint64 pinsGeneration, bool paused);
         // A consumer going away: drops the pins / auto-pin rules it set (by the
         // generations it got back), unless another consumer has set its own since.
         void releasePins(quint64 pinsGeneration, quint64 autoPinsGeneration);
@@ -442,6 +448,7 @@ namespace rpe
             std::vector<StructuralEdit> structurals;              // drained
             QVector<PinKey> pins;                                 // current pin set
             bool pinsChanged = false; // setPins since the last intent → resend the values
+            bool pinValuesPaused = false; // nobody looks at them (see setPinValuesPaused)
             QVector<AutoPinRule> autoPins;                        // current auto-pin rules
             bool autoPinsChanged = false; // setAutoPins since the last intent → resolve + publish now
             quint64 autoPinsGeneration = 0;
@@ -489,6 +496,7 @@ namespace rpe
         std::vector<StructuralEdit> _structurals;
         QVector<PinKey> _pins;
         bool _pinsChanged = false;
+        bool _pinValuesPaused = false;
         quint64 _pinsGeneration = 0;
         QVector<AutoPinRule> _autoPins;
         bool _autoPinsChanged = false;

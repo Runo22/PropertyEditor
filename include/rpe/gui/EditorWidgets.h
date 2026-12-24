@@ -33,9 +33,22 @@ namespace rpe
     public:
         explicit DecimalSpinBox(QWidget* parent = nullptr);
 
+        // For a number without a Decimals hint: 4 decimals, as always, but up to 6
+        // where they are needed — in a value too small for 4, and while typing one
+        // (the same digits the grid shows, TypeRenderer::kSmallValueDecimals).
+        void setAutoDecimals();
+        // setValue for a value being shown: rounded to the decimals it is shown with,
+        // so leaving the editor without a change reads back exactly the same number.
+        void showValue(double value);
+
     protected:
         QValidator::State validate(QString& text, int& pos) const override;
         double valueFromText(const QString& text) const override;
+        QString textFromValue(double value) const override;
+
+    private:
+        QString _dotted(QString text) const; // "," → "." in the number (not in the unit)
+        bool _autoDecimals = false;
     };
 
     // Make a combo box's list read as a list, in any style: each choice a list row
@@ -219,7 +232,7 @@ namespace rpe
             double min = -1e15;     // the field's own Min/Max/Step/Decimals hints
             double max = 1e15;
             double step = 0;        // 0 → 0.1 (floating) / 1 (integral)
-            int decimals = 4; // as the scalar spin box's default
+            int decimals = -1;      // unset: as the scalar spin box (setAutoDecimals)
         };
 
         explicit VectorEditor(const QVector<Field>& fields, QWidget* parent = nullptr);

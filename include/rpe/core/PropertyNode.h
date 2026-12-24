@@ -31,6 +31,10 @@ namespace rpe
         {
             return _parent;
         }
+        void setParent(PropertyNode* p) // for a node already moved to p's ownership
+        {
+            _parent = p;
+        }
         QVector<PropertyNode*>& children()
         {
             return _children;
@@ -77,6 +81,44 @@ namespace rpe
         bool isExpandable() const
         {
             return _expandable;
+        }
+        // A section header (rpe::hint::Category): no property and no value of its
+        // own, only the rows it groups — which stay fields of the struct above it,
+        // so everything that walks a struct's fields goes through eachField().
+        bool isCategory() const
+        {
+            return _category;
+        }
+        void setCategory(bool v)
+        {
+            _category = v;
+        }
+        // The rows of this struct's (or root's) fields, whatever section they're in.
+        template <class Fn>
+        void eachField(Fn&& fn) const
+        {
+            for (PropertyNode* c : _children)
+            {
+                if (!c->isCategory())
+                {
+                    fn(c);
+                    continue;
+                }
+                for (PropertyNode* g : c->_children)
+                {
+                    fn(g);
+                }
+            }
+        }
+        // The unit its number is shown with (rpe::hint::Units) — its own, or the one
+        // of the struct / array it is in.
+        const QString& units() const
+        {
+            return _units;
+        }
+        void setUnits(QString s)
+        {
+            _units = std::move(s);
         }
 
         void setDisplayName(QString s)
@@ -189,6 +231,7 @@ namespace rpe
         QString _displayName;
         QString _path;
         QString _tooltip;
+        QString _units;
         rttr::type _type;
         rttr::property _prop;
         PropertyNode* _parent = nullptr;
@@ -200,6 +243,7 @@ namespace rpe
         bool _isDirty = false;
         bool _arrayElement = false;
         bool _expandable = false;
+        bool _category = false;
         mutable QString _cachedDisplay;
         int _arraySize = -1; // -1 = not a sequential node
         PropertyNode* _rowLabel = nullptr; // owned (named element)

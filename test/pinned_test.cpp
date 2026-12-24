@@ -133,6 +133,7 @@ int main(int argc, char** argv)
     // ── 3. The widget: rows, live text, tint set, unpin ───────────────────────
     {
         rpe::PinnedPropertiesWidget w;
+        w.show(); // hidden, it has the simulation read no values (hidden_pins_test)
         int changed = 0;
         QObject::connect(&w, &rpe::PinnedPropertiesWidget::pinsChanged, &w, [&] { ++changed; });
         w.setChannel(mirror.channel());
@@ -171,6 +172,7 @@ int main(int argc, char** argv)
     // straight away, seeded at the type default.
     {
         rpe::PinnedPropertiesWidget w;
+        w.show(); // hidden, it has the simulation read no values (hidden_pins_test)
         w.setChannel(mirror.channel());
         w.pin(aid, QStringLiteral("A"), QStringLiteral("Health"), QStringLiteral("hp"));
         auto* tree = w.findChild<QTreeWidget*>();
@@ -189,6 +191,7 @@ int main(int argc, char** argv)
     // The land-a-value-then-edit flow (fresh widget so live polling isn't paused).
     {
         rpe::PinnedPropertiesWidget w;
+        w.show(); // hidden, it has the simulation read no values (hidden_pins_test)
         w.setChannel(mirror.channel());
         w.pin(aid, QStringLiteral("A"), QStringLiteral("Health"), QStringLiteral("hp"));
         auto* tree = w.findChild<QTreeWidget*>();
@@ -223,6 +226,7 @@ int main(int argc, char** argv)
         const auto did = static_cast<qulonglong>(d.id());
 
         rpe::PinnedPropertiesWidget w;
+        w.show(); // hidden, it has the simulation read no values (hidden_pins_test)
         w.setChannel(mirror.channel());
         w.pin(did, QStringLiteral("D"), QStringLiteral("Unit"), QStringLiteral("alive"));
         w.pin(did, QStringLiteral("D"), QStringLiteral("Unit"), QStringLiteral("team"));
@@ -293,6 +297,7 @@ int main(int argc, char** argv)
         const auto id = static_cast<qulonglong>(e.id());
 
         rpe::PinnedPropertiesWidget w;
+        w.show(); // hidden, it has the simulation read no values (hidden_pins_test)
         w.setChannel(mirror.channel());
         w.pin(id, QStringLiteral("Doc1"), QStringLiteral("Doc"), QStringLiteral("file"));
         world.progress(0.016f);

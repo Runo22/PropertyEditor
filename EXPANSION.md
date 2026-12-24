@@ -4,8 +4,10 @@
 >   - **C++ TYPE support** — which value types the grid can display/edit.
 >     Substantially advanced (see §0 below); this is the "türler" axis.
 >   - **METADATA support** — richer producer metadata the grid reads (units,
->     categories, pretty enum labels, type-level labels). Still a design/spec
->     (§2 onward); nothing here is implemented yet.
+>     categories, pretty enum labels, type-level labels). Units, categories and
+>     enum labels (§2.1–2.3) are implemented, see
+>     [docs/editor-hints.md](docs/editor-hints.md#units); type-level labels
+>     (§2.4) are still a design.
 
 ---
 
@@ -84,6 +86,8 @@ a small, local addition — never a rewrite.
 | `rpe.tooltip` | `hint::Tooltip` | string | `_buildTree` → `PropertyNode::tooltip` |
 | `rpe.editor` | `hint::Editor` | string (`editor::*`) | `EditorHintRole`; delegate editor pick |
 | `rpe.readOnly` | `hint::ReadOnly` | bool | `PropertyModel::flags` (forces non-editable) |
+| `rpe.units` | `hint::Units` | string | `PropertyModel` (value text, `UnitsRole`); spin suffix; pinned properties |
+| `rpe.category` | `hint::Category` | string | `PropertyModel::_buildTree` → section rows; filter and search |
 
 ### Editor types — `rpe::editor::*`
 
@@ -102,66 +106,30 @@ type** + the `rpe.editor` hint.
 
 ---
 
-## 2. Supports to ADD
+## 2. Supports to add (2.1–2.3 done)
 
 Each item below lists: the new metadata key, its value type and level, the
 rationale, and the concrete code hook.
 
-### 2.1 Units suffix — `rpe.units` (string, property-level)
+### 2.1 Units suffix — `rpe.units` (string, property-level) — ✅ done
 
-**Gap.** Numeric editors and value cells show no unit (`kN`, `%`, `degC`).
+`12.5 kN` in the grid, its spin boxes and the pinned properties; display only. A
+unit on a struct or an array covers the numbers inside it. `UnitsRole`,
+`TypeRenderer::unitSuffix` / `unitsApplyTo` / `withUnits`.
 
-**Behaviour.** Append the unit as a suffix on numeric editors and in the
-read-only value display, e.g. `12.5 kN`.
+### 2.2 Category grouping — `rpe.category` (string, property-level) — ✅ done
 
-**Hooks.**
-- Add `hint::Units = "rpe.units"` to `EditorHints.h`.
-- Add `UnitsRole` to `PropertyModel::PropertyRole`; return `metaString(prop, hint::Units)`.
-- `PropertyDelegate::_makeEditor`: on `QDoubleSpinBox`/`QSpinBox`,
-  `sb->setSuffix(" " + units)` (lines ~164/188).
-- Value display: append units in `PropertyModel::data` for `Qt::DisplayRole`
-  (column 1), so the suffix shows even when the row is not being edited.
+Synthetic section rows (`PropertyNode::isCategory`, `IsCategoryRole`): bold,
+collapsible, first-seen order, properties without a category first. Paths don't
+change, and a type without categories has the tree it always had.
 
-### 2.2 Category grouping — `rpe.category` (string, property-level)
+### 2.3 Pretty enum labels (enumeration metadata) — ✅ done
 
-**Gap.** The property tree is flat (`_buildTree` appends every property directly
-under its owner). No collapsible category sections like a UE5 Details panel.
-
-**Behaviour.** Group sibling properties that share a `rpe.category` under a
-synthetic, non-editable, bold header row; preserve first-seen category order;
-properties with no category stay ungrouped (or fall under a default group).
-
-**Hooks.**
-- Add `hint::Category = "rpe.category"` to `EditorHints.h`.
-- `PropertyNode`: add an `isCategory` flag (synthetic node, no `rttr::property`).
-- `PropertyModel::_buildTree`: bucket child properties by category, emit a
-  category `PropertyNode` parent per bucket, reparent the properties under it.
-- `PropertyModel::flags`: category rows are selectable but never editable.
-- Delegate: render category rows spanning both columns, bold, no editor.
-
-> Note: this is the largest change (it alters tree shape). Keep it opt-in — when
-> no property carries `rpe.category`, the tree stays exactly as today.
-
-### 2.3 Pretty enum labels — per-enumerator display (enumeration metadata)
-
-**Gap.** Enum combos show raw C++ enumerator names
-(`PropertyDelegate.cpp:154` uses `get_enumeration().get_names()` verbatim), so a
-user sees `Continuous`, not `Continuous Relight`.
-
-**Source.** RTTR 0.9.6 has no per-enumerator metadata slot, so producers flatten
-enumerator metadata onto the **enumeration** as `"<Enumerator>.<Key>"` — e.g.
-SimMeta emits `rttr::metadata("Continuous.DisplayName", "Continuous Relight")`.
-
-**Behaviour.** In the combo, show the label but store the enum value; in the
-read-only display, map the enumerator name → label.
-
-**Hooks.**
-- Add a helper `enumLabel(const rttr::enumeration&, name)` that reads
-  `e.get_metadata(name + ".DisplayName")` and falls back to the raw name.
-- `PropertyDelegate::_makeEditor` enum branch: `cb->addItem(label, QVariant::fromValue(value))`.
-- `TypeRenderer::toDisplayString` (or the model): apply `enumLabel` for
-  enumeration values in the value column.
-- (Optional) also read `"<Enumerator>.Tooltip"` for combo item tooltips.
+RTTR 0.9.6 has no per-enumerator metadata, so it sits on the **enumeration** as
+`"<Enumerator>.DisplayName"` / `"<Enumerator>.Tooltip"` — e.g.
+`rttr::metadata("AutoLand.DisplayName", "Automatic landing")`. Display only
+(`TypeRenderer::enumLabel`); what identifies a value in a path stays the name
+(`TypeRenderer::keyString`).
 
 ### 2.4 Type-level label & tooltip — `rpe.label` / `rpe.tooltip` on the **type**
 
@@ -191,9 +159,9 @@ editor's title/root, with `rpe.tooltip` as its tooltip.
 | `rpe.decimals` | property | int | float precision |
 | `rpe.editor` | property | `editor::*` | explicit editor selection |
 | `rpe.readOnly` | property | bool | force non-editable |
-| `rpe.units` | property | string | **new** — unit suffix |
-| `rpe.category` | property | string | **new** — grouping section |
-| `<Enum>.DisplayName` | enumeration | string | **new** — pretty enumerator label |
+| `rpe.units` | property | string | unit suffix (done) |
+| `rpe.category` | property | string | grouping section (done) |
+| `<Enumerator>.DisplayName` / `.Tooltip` | enumeration | string | pretty enumerator label (done) |
 
 Editor types (`editor::*`) are unchanged — full coverage already exists; this
 plan makes the editor *feed* them from richer metadata.

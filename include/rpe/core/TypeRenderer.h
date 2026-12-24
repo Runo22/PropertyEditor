@@ -14,8 +14,28 @@ namespace rpe
     class TypeRenderer
     {
     public:
-        // Human-readable one-line representation of a value.
+        // Human-readable one-line representation of a value (an enum value: its
+        // label, see enumLabel).
         static QString toDisplayString(const rttr::variant& v);
+
+        // The value as it identifies something — a map key or an element's name in a
+        // path: an enum value's own name, not its label, and a floating-point value
+        // in full. Otherwise the same as toDisplayString.
+        static QString keyString(const rttr::variant& v);
+
+        // What an enumerator is shown as: the enumeration's "<name>.DisplayName"
+        // metadata, else its name (see rpe/core/EditorHints.h). enumTooltip: its
+        // "<name>.Tooltip", else empty.
+        static QString enumLabel(const rttr::enumeration& e, const rttr::string_view& name);
+        static QString enumTooltip(const rttr::enumeration& e, const rttr::string_view& name);
+
+        // Units (rpe::hint::Units). unitSuffix: what follows the number — " kN", but
+        // "°" directly (45°). unitsApplyTo: a number, or an array / struct of numbers
+        // only. withUnits: `text`, the rendering of `v`, with its unit — unchanged
+        // when `units` is empty or there is no number (an empty optional).
+        static QString unitSuffix(const QString& units);
+        static bool unitsApplyTo(rttr::type t);
+        static QString withUnits(const QString& text, const rttr::variant& v, const QString& units);
 
         // One line showing a WHOLE value's content: an array's elements "[1, 2, 3]",
         // a struct's fields "{speed, 4}", a map's entries "{fire: 0.5}", nested the
@@ -37,11 +57,16 @@ namespace rpe
 
         // How many digits floats/doubles show after the decimal point (default 3).
         // Values are formatted fixed-point — never scientific notation — with
-        // trailing zeros trimmed; anything that rounds to zero displays as "0"
-        // (e.g. 2.5e-05 → "0", 0.5 → "0.5", 1.2345 → "1.234" at the default).
+        // trailing zeros trimmed (0.5 → "0.5", 1.2345 → "1.234" at the default). A
+        // value too small for that many digits shows up to kSmallValueDecimals, so
+        // it doesn't read as zero (0.0002 → "0.0002", 2.5e-05 → "0.000025"); what is
+        // below those too — float noise — is "0". setFloatDecimals(0) means whole
+        // numbers: no extra digits then.
+        static constexpr int kSmallValueDecimals = 6;
         static void setFloatDecimals(int decimals);
         static int floatDecimals();
-        // A float/double as above, with `decimals` digits (0–15) instead.
+        // A float/double with exactly `decimals` digits (0–15), zeros trimmed: no
+        // extra digits for a small value.
         static QString floatingText(double v, int decimals);
 
         // True if the type should expand into child rows (struct or sequence).
@@ -67,6 +92,11 @@ namespace rpe
         // True if the (raw) type is std::filesystem::path — gets a path line-edit +
         // browse button automatically, no editor hint required.
         static bool isFilePath(rttr::type t);
+
+        // A number as a double, of any arithmetic type — RTTR's own conversion lacks
+        // some: of `long` and `long long` it knows only the one int64_t is (so `long`
+        // fails on Windows, `long long` on Linux), and `long double` never.
+        static double toDouble(const rttr::variant& v, bool* ok = nullptr);
 
         // Resolve a possibly-wrapped type to its underlying value type.
         static rttr::type rawType(rttr::type t);

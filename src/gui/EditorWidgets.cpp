@@ -1,5 +1,7 @@
 #include "rpe/gui/EditorWidgets.h"
 
+#include "rpe/core/TypeRenderer.h"
+
 #include <QAbstractItemView>
 #include <QAction>
 #include <QColorDialog>
@@ -334,15 +336,61 @@ namespace rpe
     {
         // "," is a decimal point too (what a ","-locale keyboard types). The C
         // locale would otherwise read it as a thousands separator: "0,5" → 5.
-        text.replace(QLatin1Char(','), QLatin1Char('.'));
+        text = _dotted(text);
         return QDoubleSpinBox::validate(text, pos);
+    }
+
+    QString DecimalSpinBox::_dotted(QString text) const
+    {
+        const int number = !suffix().isEmpty() && text.endsWith(suffix()) ? text.size() - suffix().size() : text.size();
+        return text.left(number).replace(QLatin1Char(','), QLatin1Char('.')) + text.mid(number);
+    }
+
+    namespace
+    {
+        constexpr int kAutoDecimals = 4;
+    }
+
+    void DecimalSpinBox::setAutoDecimals()
+    {
+        _autoDecimals = true;
+        setDecimals(TypeRenderer::kSmallValueDecimals);
+    }
+
+    void DecimalSpinBox::showValue(double value)
+    {
+        if (_autoDecimals && std::isfinite(value))
+        {
+            // Below 0.001 four decimals would drop most of the value, or all of it.
+            const bool small = value != 0.0 && std::abs(value) < 1e-3;
+            value = QString::number(value, 'f', small ? TypeRenderer::kSmallValueDecimals : kAutoDecimals).toDouble();
+        }
+        setValue(value);
+    }
+
+    QString DecimalSpinBox::textFromValue(double value) const
+    {
+        QString s = QDoubleSpinBox::textFromValue(value);
+        if (_autoDecimals)
+        {
+            const QString four = QString::number(value, 'f', kAutoDecimals);
+            if (four.toDouble() == value)
+            {
+                return four;
+            }
+            // The digits beyond the fourth as far as there are any.
+            const int least = s.indexOf(QLatin1Char('.')) + 1 + kAutoDecimals;
+            while (s.size() > least && s.endsWith(QLatin1Char('0')))
+            {
+                s.chop(1);
+            }
+        }
+        return s;
     }
 
     double DecimalSpinBox::valueFromText(const QString& text) const
     {
-        QString t = text;
-        t.replace(QLatin1Char(','), QLatin1Char('.'));
-        return QDoubleSpinBox::valueFromText(t);
+        return QDoubleSpinBox::valueFromText(_dotted(text));
     }
 
     void polishChoiceList(QComboBox* combo)
@@ -618,7 +666,14 @@ namespace rpe
             else
             {
                 auto* sb = new DecimalSpinBox(this);
-                sb->setDecimals(f.decimals);
+                if (f.decimals >= 0)
+                {
+                    sb->setDecimals(f.decimals);
+                }
+                else
+                {
+                    sb->setAutoDecimals();
+                }
                 sb->setRange(f.min, f.max);
                 sb->setSingleStep(f.step > 0 ? f.step : 0.1);
                 spin = sb;
@@ -651,9 +706,9 @@ namespace rpe
 
     void VectorEditor::setValue(int i, double v)
     {
-        if (auto* d = qobject_cast<QDoubleSpinBox*>(_spins.value(i)))
+        if (auto* d = dynamic_cast<DecimalSpinBox*>(_spins.value(i)))
         {
-            d->setValue(v);
+            d->showValue(v);
         }
         else if (auto* s = qobject_cast<QSpinBox*>(_spins.value(i)))
         {

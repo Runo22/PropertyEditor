@@ -270,7 +270,8 @@ namespace rpe
             QString entityLabel;
             int rule = -1;        // >= 0: put here by pin list rule #rule
             int manualOrder = -1; // >= 0: a session pin (in this order)
-            QString text;         // the value as shown
+            QString text;         // the value as shown, without its unit
+            QString suffix;       // its unit, as it follows the text (" kN")
             bool missing = false; // the path doesn't resolve right now
             bool whole = false;   // a whole array / struct (a summary)
             QString readOnly;     // why it can't be edited (empty: it can)
@@ -279,6 +280,7 @@ namespace rpe
             // From the property's RTTR metadata (rpe::hint::Label / Min / …), used
             // where the pin list file says nothing.
             QString metaLabel;
+            QString metaUnits; // the value's unit (its own, or of the struct / array it's in)
             std::optional<double> metaMin, metaMax, metaStep;
             std::optional<int> metaDecimals;
             // From the pin list file (its first line for this field).
@@ -289,6 +291,10 @@ namespace rpe
             std::optional<int> decimals;
             QVector<double> combo; // combo=…: the editor is a list of these values
             QString label() const; // what the Property column shows
+            QString shown() const  // what the value cell shows
+            {
+                return text + suffix;
+            }
             std::optional<double> effMin() const
             {
                 return min ? min : metaMin;
@@ -319,6 +325,11 @@ namespace rpe
         void _applyFilter();
         void _applyColumnSplit();
         void _showRowValue(const Row& row);
+        // A value (or "not there now") from the simulation, into its row.
+        void _takeValue(const QString& key, Row& row, const MirrorChannel::PinValue& u);
+        // Hidden, nobody sees the values: the simulation doesn't read them.
+        void _pauseValues(bool paused);
+        void _dropUnconfirmed();
         void _initRow(Row& row) const;
         void _markWhole(Row& row, rttr::type type) const;
         void _commitValueEdit(const QString& key, const rttr::variant& v);
@@ -427,6 +438,10 @@ namespace rpe
         // Last mirrored value per row. Kept HERE, not in item data, so a type release
         // (a plugin unloading, on any thread) can drop them — see TypeRelease.h.
         QHash<QString, rttr::variant> _lastValues;
+        // Shown again after a while hidden: the rows whose value from before the
+        // simulation hasn't confirmed yet; blank when it doesn't in time.
+        QSet<QString> _unconfirmed;
+        QTimer* _unconfirmedTimer = nullptr;
         int _releaseHandle = 0;
     };
 

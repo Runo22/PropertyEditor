@@ -1579,6 +1579,10 @@ namespace rpe
             QVector<MirrorChannel::PinKey> deadPins;
             for (int wi = 0; wi < watched.size(); ++wi)
             {
+                if (in.pinValuesPaused && wi >= manualCount)
+                {
+                    break; // nobody sees these values now (a pin is still checked: gone?)
+                }
                 const MirrorChannel::PinKey& k = watched[wi];
                 void* pp = nullptr;
                 rttr::type pt = rttr::type::get<void>();
@@ -1612,6 +1616,10 @@ namespace rpe
                     {
                         deadPins.push_back(k);
                     }
+                    continue;
+                }
+                if (in.pinValuesPaused)
+                {
                     continue;
                 }
                 rttr::variant access = TypeBridge::wrap(pt, pp);

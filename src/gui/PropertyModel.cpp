@@ -4,7 +4,7 @@
 #include "rpe/core/ReadOnly.h"
 #include "rpe/core/TypeBridge.h"
 
-#include "rpe/core/EditorHints.h"
+#include "rpe/core/HintReader.h"
 #include "rpe/core/RttrBridge.h"
 #include "rpe/core/TypeRelease.h"
 #include "rpe/core/TypeRenderer.h"
@@ -14,6 +14,7 @@
 #include <QMetaObject>
 
 #include <algorithm>
+#include <utility>
 
 #include <rttr/variant_associative_view.h>
 #include <rttr/variant_sequential_view.h>
@@ -30,67 +31,21 @@ namespace rpe
         // Joins a group key to a row path (grouped view). A control character: it can't
         // occur in a component key or a property path.
         constexpr QChar kGroupSep(0x1F);
+        // Starts a section header's part of its path — "position" + this + "Limits" —
+        // which only tells the view's rows apart: no field has such a path.
+        constexpr QChar kCategorySep(0x1E);
 
         rttr::property invalidProperty()
         {
             return rttr::type::get<void>().get_property(std::string());
         }
 
-        QString metaString(const rttr::property& p, hint::Key key)
-        {
-            if (!p.is_valid())
-            {
-                return {};
-            }
-            const rttr::variant m = p.get_metadata(key);
-            if (!m.is_valid())
-            {
-                return {};
-            }
-            // A `const char*` VARIABLE — every rpe::editor::* constant — is stored as
-            // a const char*, which RTTR's to_string() can't convert (a string LITERAL
-            // is stored as std::string and converts fine). Read it directly, or
-            // metadata(hint::Editor, rpe::editor::Color) silently means nothing.
-            if (m.get_type() == rttr::type::get<const char*>())
-            {
-                const char* c = m.get_value<const char*>();
-                return c ? QString::fromUtf8(c) : QString();
-            }
-            bool ok = false;
-            const std::string s = m.to_string(&ok);
-            return ok ? QString::fromStdString(s) : QString();
-        }
-
-        bool metaBool(const rttr::property& p, hint::Key key, bool def)
-        {
-            if (!p.is_valid())
-            {
-                return def;
-            }
-            const rttr::variant m = p.get_metadata(key);
-            if (!m.is_valid())
-            {
-                return def;
-            }
-            return m.can_convert<bool>() ? m.to_bool() : def;
-        }
-
-        // Returns the metadata value as a QVariant(double) if present & numeric, else
-        // an invalid QVariant (so the delegate can apply its own default).
+        // The metadata value as a QVariant(double) if present & numeric, else an
+        // invalid QVariant (so the delegate can apply its own default).
         QVariant metaNumber(const rttr::property& p, hint::Key key)
         {
-            if (!p.is_valid())
-            {
-                return {};
-            }
-            const rttr::variant m = p.get_metadata(key);
-            if (!m.is_valid())
-            {
-                return {};
-            }
-            bool ok = false;
-            const double v = m.to_double(&ok);
-            return ok ? QVariant(v) : QVariant();
+            const std::optional<double> v = hint::readNumber(p, key);
+            return v ? QVariant(*v) : QVariant();
         }
 
     } // namespace
@@ -170,6 +125,7 @@ namespace rpe
         _root = std::make_unique<PropertyNode>(
             QStringLiteral("<root>"), QString(), rttr::type::get<void>(), invalidProperty(), nullptr);
         _nodeByPath.clear();
+        _hasCategories = false;
     }
 
     // ── schema ──────────────────────────────────────────────────────────────────────
@@ -357,25 +313,47 @@ namespace rpe
         return same >= TypeRenderer::kMaxSelfNesting;
     }
 
-    void PropertyModel::_buildTree(PropertyNode* parent, rttr::type type, const QString& prefix)
+    PropertyNode* PropertyModel::_categoryNode(PropertyNode* parent, const QString& category, const QString& prefix)
+    {
+        for (PropertyNode* c : parent->children())
+        {
+            if (c->isCategory() && c->name() == category)
+            {
+                return c;
+            }
+        }
+        auto* node = new PropertyNode(category, prefix + kCategorySep + category, rttr::type::get<void>(), invalidProperty(), parent);
+        node->setCategory(true);
+        node->setExpandable(true);
+        node->setUnits(parent->units());
+        parent->children().append(node);
+        _hasCategories = true;
+        return node;
+    }
+
+    void PropertyModel::_buildTree(PropertyNode* owner, rttr::type type, const QString& prefix)
     {
         for (auto& prop : TypeRenderer::rawType(type).get_properties())
         {
+            const QString category = hint::readString(prop, hint::Category).trimmed();
             const QString name = QString::fromStdString(prop.get_name().to_string());
             // A group header's path ends in the separator: its rows join without a dot.
             const QString path = (prefix.isEmpty() || prefix.endsWith(kGroupSep)) ? prefix + name
                                                                                    : prefix + QLatin1Char('.') + name;
             const rttr::type pt = prop.get_type();
 
+            PropertyNode* parent = category.isEmpty() ? owner : _categoryNode(owner, category, prefix);
             auto* node = new PropertyNode(name, path, pt, prop, parent);
             const bool expand = TypeRenderer::isExpandable(pt) && !_nestsTooDeep(parent, pt);
             node->setExpandable(expand);
 
-            if (const QString label = metaString(prop, hint::Label); !label.isEmpty())
+            if (const QString label = hint::readString(prop, hint::Label); !label.isEmpty())
             {
                 node->setDisplayName(label);
             }
-            node->setTooltip(metaString(prop, hint::Tooltip));
+            node->setTooltip(hint::readString(prop, hint::Tooltip));
+            const QString units = hint::readString(prop, hint::Units);
+            node->setUnits(units.isEmpty() ? owner->units() : units);
 
             parent->children().append(node);
 
@@ -386,6 +364,10 @@ namespace rpe
                 _buildTree(node, pt, path);
             }
         }
+        // Sections (hint::Category) go below the fields without one, in first-seen
+        // order: a field under a section's rows would read as one of them.
+        auto& rows = owner->children();
+        std::stable_partition(rows.begin(), rows.end(), [](const PropertyNode* n) { return !n->isCategory(); });
     }
 
     void PropertyModel::_collectNodes(PropertyNode* node, QHash<QString, PropertyNode*>& out) const
@@ -434,11 +416,10 @@ namespace rpe
         {
             return;
         }
-        for (auto* child : _root->children())
-        {
+        _root->eachField([&](PropertyNode* child) {
             const rttr::variant val = child->prop().get_value(obj);
             _refreshNode(child, val);
-        }
+        });
         _emitDirtyRanges(_root.get());
     }
 
@@ -475,10 +456,7 @@ namespace rpe
             rttr::variant mutableParent = isNull ? rttr::variant() : val;
             rttr::instance nested(mutableParent);
             const auto read = [&](PropertyNode* n) { return isNull ? rttr::variant() : n->prop().get_value(nested); };
-            for (auto* child : node->children())
-            {
-                _refreshNode(child, read(child));
-            }
+            node->eachField([&](PropertyNode* child) { _refreshNode(child, read(child)); });
             // A named element's own fields. Its name comes from the source as text
             // when the source gave it (the mirror does: a string_view / const char*
             // name points into simulation memory) — otherwise it's read here.
@@ -565,19 +543,20 @@ namespace rpe
             return;
         }
 
-        QVector<QPair<QString, rttr::variant>> entries; // (key display, value)
+        QVector<MapEntry> entries;
         for (auto it = view.begin(); it != view.end(); ++it)
         {
-            entries.append({ TypeRenderer::toDisplayString(TypeRenderer::unwrap(it.get_key())),
+            const rttr::variant key = TypeRenderer::unwrap(it.get_key());
+            entries.append({ TypeRenderer::keyString(key), TypeRenderer::toDisplayString(key),
                              TypeRenderer::unwrap(it.get_value()) });
         }
         std::sort(entries.begin(), entries.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
+                  [](const MapEntry& a, const MapEntry& b) { return a.key < b.key; });
 
         bool sameKeys = entries.size() == node->children().size();
         for (int i = 0; sameKeys && i < entries.size(); ++i)
         {
-            sameKeys = node->children()[i]->name() == QLatin1Char('[') + entries[i].first + QLatin1Char(']');
+            sameKeys = node->children()[i]->name() == QLatin1Char('[') + entries[i].key + QLatin1Char(']');
         }
 
         if (!sameKeys)
@@ -596,14 +575,14 @@ namespace rpe
                 auto* child = node->children()[i];
                 if (!child->hasLocalEdit())
                 {
-                    _refreshNode(child, entries[i].second);
+                    _refreshNode(child, entries[i].value);
                 }
             }
         }
     }
 
     void PropertyModel::_rebuildAssocChildren(PropertyNode* node,
-                                              const QVector<QPair<QString, rttr::variant>>& entries,
+                                              const QVector<MapEntry>& entries,
                                               rttr::type valueType)
     {
         const QModelIndex nodeIdx = _indexFromNode(node);
@@ -627,12 +606,13 @@ namespace rpe
             const bool expand = TypeRenderer::isExpandable(valueType) && !_nestsTooDeep(node, valueType);
             for (int i = 0; i < newSz; ++i)
             {
-                const QString elemName = QLatin1Char('[') + entries[i].first + QLatin1Char(']');
+                const QString elemName = QLatin1Char('[') + entries[i].key + QLatin1Char(']');
                 const QString elemPath = node->path() + QLatin1Char('.') + elemName;
                 auto* elem = new PropertyNode(elemName, elemPath, valueType, invalidProperty(), node);
                 elem->setArrayElement(true);
+                elem->setUnits(node->units());
                 elem->setExpandable(expand);
-                elem->setDisplayName(entries[i].first); // bare key in the name column
+                elem->setDisplayName(entries[i].shown); // bare key in the name column
                 node->children().append(elem);
                 _nodeByPath.insert(elemPath, elem);
                 if (expand && !TypeRenderer::isSequential(valueType))
@@ -648,7 +628,7 @@ namespace rpe
         // Populate values only after the insert window has closed (model protocol).
         for (int i = 0; i < newSz; ++i)
         {
-            _refreshNode(node->children()[i], entries[i].second);
+            _refreshNode(node->children()[i], entries[i].value);
         }
     }
 
@@ -658,19 +638,41 @@ namespace rpe
         // child rows and become the row's own fields (see PropertyNode::rowLabel).
         PropertyNode* label = nullptr;
         PropertyNode* value = nullptr;
+        const auto take = [&](PropertyNode* from) { // also out of a section (hint::Category)
+            auto& ch = from->children();
+            for (int i = ch.size() - 1; i >= 0; --i)
+            {
+                PropertyNode* c = ch[i];
+                if (!c->isCategory() && c->prop() == named.label)
+                {
+                    label = c;
+                    ch.removeAt(i);
+                }
+                else if (!c->isCategory() && named.value.is_valid() && c->prop() == named.value && !c->isExpandable())
+                {
+                    value = c;
+                    ch.removeAt(i);
+                }
+            }
+        };
+        take(elem);
         auto& ch = elem->children();
         for (int i = ch.size() - 1; i >= 0; --i)
         {
-            PropertyNode* c = ch[i];
-            if (c->prop() == named.label)
+            if (ch[i]->isCategory())
             {
-                label = c;
-                ch.removeAt(i);
+                take(ch[i]);
+                if (ch[i]->children().isEmpty())
+                {
+                    delete ch.takeAt(i); // nothing left in that section
+                }
             }
-            else if (named.value.is_valid() && c->prop() == named.value && !c->isExpandable())
+        }
+        for (PropertyNode* field : { label, value })
+        {
+            if (field)
             {
-                value = c;
-                ch.removeAt(i);
+                field->setParent(elem);
             }
         }
         elem->setRowFields(label, value);
@@ -682,7 +684,7 @@ namespace rpe
         // The row's name: its label field's text — "[3]" until there is one.
         const PropertyNode* label = elem->rowLabel();
         const rttr::variant v = label ? label->liveValue() : rttr::variant();
-        const QString text = v.is_valid() ? TypeRenderer::toDisplayString(v) : QString();
+        const QString text = v.is_valid() ? TypeRenderer::keyString(v) : QString();
         const QString shown = text.isEmpty() ? elem->name() : text;
         if (elem->displayName() != shown)
         {
@@ -844,6 +846,7 @@ namespace rpe
                 const QString elemPath = node->path() + QLatin1Char('.') + elemName;
                 auto* elem = new PropertyNode(elemName, elemPath, elemType, invalidProperty(), node);
                 elem->setArrayElement(true);
+                elem->setUnits(node->units());
                 elem->setExpandable(expand);
                 node->children().append(elem);
                 _nodeByPath.insert(elemPath, elem);
@@ -1233,14 +1236,15 @@ namespace rpe
     // (e.g. mirror mode before the first snapshot arrives): blank, as before.
     QString PropertyModel::_structSummary(PropertyNode* node) const
     {
-        const auto& ch = node->children();
-        if (ch.isEmpty() || ch.size() > 4)
+        QVector<PropertyNode*> fields;
+        node->eachField([&](PropertyNode* c) { fields.append(c); });
+        if (fields.isEmpty() || fields.size() > 4)
         {
             return {};
         }
         QStringList parts;
         bool anyValue = false;
-        for (auto* c : ch)
+        for (auto* c : std::as_const(fields))
         {
             const rttr::variant v = c->effectiveValue();
             if (c->isLeaf() && v.is_valid())
@@ -1263,6 +1267,21 @@ namespace rpe
             s = s.left(42) + QStringLiteral("\u2026]");
         }
         return s;
+    }
+
+    QString PropertyModel::_valueText(const PropertyNode* node) const
+    {
+        const rttr::variant& v = node->effectiveValue();
+        if (!v.is_valid())
+        {
+            return {}; // no value yet (e.g. not mirrored): blank, not "<invalid>"
+        }
+        if (node->cachedDisplay().isEmpty())
+        {
+            const bool asFlags = v.get_type().is_enumeration() && hint::readBool(node->prop(), hint::Flags);
+            node->setCachedDisplay(asFlags ? TypeRenderer::flagsToDisplayString(v) : TypeRenderer::toDisplayString(v));
+        }
+        return node->cachedDisplay();
     }
 
     QStringList PropertyModel::allLeafPaths() const
@@ -1464,6 +1483,32 @@ namespace rpe
         }
         auto* node = static_cast<PropertyNode*>(index.internalPointer());
 
+        // A section header (hint::Category): its name, nothing else.
+        if (node->isCategory())
+        {
+            switch (role)
+            {
+            case Qt::DisplayRole:
+                return index.column() == 0 ? node->displayName() : QString();
+            case IsCategoryRole:
+                return true;
+            case PropertyPathRole: // only to tell the rows apart (what is open)
+                return node->path();
+            case GroupKeyRole:
+                if (const PropertyNode* g = _groupOf(node))
+                {
+                    return _groupKeys.value(g);
+                }
+                return QString();
+            case IsGroupRole:
+            case IsLeafRole:
+            case IsArrayRole:
+                return false;
+            default:
+                return {};
+            }
+        }
+
         // Grouped view: a header row is a label (+ its match count), nothing else.
         if (_isGroupNode(node))
         {
@@ -1560,22 +1605,16 @@ namespace rpe
                     {
                         return QStringLiteral("[%1]").arg(node->arraySize());
                     }
-                    return _expandedPaths.contains(node->path()) ? QString() : _structSummary(node);
+                    if (_expandedPaths.contains(node->path()))
+                    {
+                        return QString();
+                    }
+                    const QString summary = _structSummary(node);
+                    return summary.isEmpty() || node->units().isEmpty() || !TypeRenderer::unitsApplyTo(node->type())
+                        ? summary
+                        : summary + TypeRenderer::unitSuffix(node->units());
                 }
-                // Leaf with no value yet (e.g. not mirrored): blank, not "<invalid>".
-                const rttr::variant v = node->effectiveValue();
-                if (!v.is_valid())
-                {
-                    return QString();
-                }
-                if (node->cachedDisplay().isEmpty())
-                {
-                    const bool asFlags = v.get_type().is_enumeration()
-                        && metaBool(node->prop(), hint::Flags, false);
-                    node->setCachedDisplay(asFlags ? TypeRenderer::flagsToDisplayString(v)
-                                                   : TypeRenderer::toDisplayString(v));
-                }
-                return node->cachedDisplay();
+                return TypeRenderer::withUnits(_valueText(node), node->effectiveValue(), node->units());
             }
             break;
 
@@ -1601,7 +1640,7 @@ namespace rpe
             // …and so do STRINGS that hold a colour (the rpe::editor::Color hint):
             // "#AARRGGBB", "#RRGGBB" or a named colour. Not a colour → no swatch.
             if (index.column() == 1 && node->isLeaf()
-                && metaString(node->prop(), hint::Editor) == QLatin1String(editor::Color))
+                && hint::readString(node->prop(), hint::Editor) == QLatin1String(editor::Color))
             {
                 const rttr::variant v = TypeRenderer::unwrap(node->effectiveValue());
                 const QColor c(v.is_valid() ? TypeRenderer::toDisplayString(v) : QString());
@@ -1657,7 +1696,7 @@ namespace rpe
         case RttrVariantRole:
             return QVariant::fromValue(node->effectiveValue());
         case EditorHintRole:
-            return metaString(node->prop(), hint::Editor);
+            return hint::readString(node->prop(), hint::Editor);
         case MinRole:
             return metaNumber(node->prop(), hint::Min);
         case MaxRole:
@@ -1672,7 +1711,7 @@ namespace rpe
         case IsArrayRole:
             return node->arraySize() >= 0;
         case FlagsRole:
-            return metaBool(node->prop(), hint::Flags, false);
+            return hint::readBool(node->prop(), hint::Flags);
         case FilterValueRole:
         {
             // Value text for the property filter — the SAME string the value cell
@@ -1688,19 +1727,12 @@ namespace rpe
                 }
                 return _structSummary(node);
             }
-            const rttr::variant v = node->effectiveValue();
-            if (!v.is_valid())
-            {
-                return QString();
-            }
-            if (node->cachedDisplay().isEmpty())
-            {
-                const bool asFlags = v.get_type().is_enumeration() && metaBool(node->prop(), hint::Flags, false);
-                node->setCachedDisplay(asFlags ? TypeRenderer::flagsToDisplayString(v)
-                                               : TypeRenderer::toDisplayString(v));
-            }
-            return node->cachedDisplay();
+            return _valueText(node);
         }
+        case UnitsRole:
+            return node->units().isEmpty() ? QVariant() : QVariant(node->units());
+        case IsCategoryRole:
+            return false;
         case DeclaredTypeRole:
             // The node's schema type, always valid — unlike the live value, which may
             // be absent (not yet mirrored) or a transient editor type mid-edit. The
@@ -1766,7 +1798,7 @@ namespace rpe
         auto* node = static_cast<PropertyNode*>(index.internalPointer());
 
         Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-        if (_isGroupNode(node))
+        if (_isGroupNode(node) || node->isCategory())
         {
             return f; // a header: never edited
         }

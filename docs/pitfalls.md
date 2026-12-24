@@ -265,7 +265,7 @@ anything.
 
 - The entity list shows at most **5000** rows (in id order when it caps); the
   selected entity is always kept in it.
-- **Map keys** aren't editable; string keys containing `.` or `]` can't be
+- **Map keys** aren't editable; a string key containing `].` can't be
   addressed by path.
 - **`std::string_view` / `std::wstring_view`** are always read-only.
 - **A `string_view` / `const char*` field in mirror mode** points into the

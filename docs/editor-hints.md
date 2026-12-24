@@ -13,7 +13,9 @@ RTTR_REGISTRATION
             metadata(rpe::hint::Max, 100.0),
             metadata(rpe::hint::Step, 0.5),
             metadata(rpe::hint::Decimals, 2),
-            metadata(rpe::hint::Label, "Intensity (lm)"),
+            metadata(rpe::hint::Units, "lm"),
+            metadata(rpe::hint::Category, "Emission"),
+            metadata(rpe::hint::Label, "Intensity"),
             metadata(rpe::hint::Tooltip, "Luminous output"))
         .property("iesProfile", &Light::iesProfile)(
             metadata(rpe::hint::Editor, rpe::editor::FilePath))
@@ -28,6 +30,9 @@ RTTR_REGISTRATION
 
 - [Hint reference](#hint-reference)
 - [`rpe::editor::*` values](#rpeeditor-values)
+- [Units](#units) — `12.5 kN`
+- [Sections](#sections) — group a type's properties under headers
+- [Enumerator labels](#enumerator-labels) — readable names for enum values
 - [Editors by type](#editors-by-type)
 - [Quick-edit helpers](#quick-edit-helpers) — inline vector row, drag to scrub, colour swatch
 - [Named elements](#named-elements) — an array of name/value structs shown by name
@@ -42,7 +47,9 @@ RTTR_REGISTRATION
 | `rpe::hint::Min` | number | floats, `int`/`short`/`char`-sized integers | lower bound of the **editor** |
 | `rpe::hint::Max` | number | same | upper bound of the **editor** |
 | `rpe::hint::Step` | number | floats, integers, `std::chrono` durations | spin-box step (defaults: 0.1 float, 1 integer) |
-| `rpe::hint::Decimals` | integer | floats | decimals in the **editor** (default 4) |
+| `rpe::hint::Decimals` | integer | floats | decimals in the **editor** (default 4, up to 6 for a value below 0.001) |
+| `rpe::hint::Units` | string | numbers, and structs / arrays of numbers | shown after the value — see [Units](#units) |
+| `rpe::hint::Category` | string | any property | the section it is listed under — see [Sections](#sections) |
 | `rpe::hint::Editor` | an `rpe::editor::*` value | see [below](#rpeeditor-values) | picks a specific editor |
 | `rpe::hint::Label` | string | any property | display name instead of the property name |
 | `rpe::hint::Tooltip` | string | any property | tooltip on the row |
@@ -69,6 +76,65 @@ hint alone; combined values also show leftover unnamed bits as `0xNN`.
 `std::filesystem::path` with **no** hint gets a Browse… that accepts a file or a
 folder; a hint pins the dialog kind.
 
+## Units
+
+```cpp
+.property("thrust", &Engine::thrust)(metadata(rpe::hint::Units, "kN"))      // 12.5 kN
+.property("heading", &Pose::heading)(metadata(rpe::hint::Units, "\xC2\xB0"))  // 271.5°  (UTF-8)
+.property("position", &Pose::position)(metadata(rpe::hint::Units, "m"))     // [1, 2, 3] m, and x = 1 m …
+```
+
+- Display only: nothing is converted, and the value stays the plain number.
+- A unit on a struct or an array covers the numbers inside it; a field's own unit
+  wins. Text, `bool` and enum values never show one.
+- The spin box shows it after the number; typing the value with or without it is
+  the same. Boxes of the inline vector row and the line edit of 64-bit integers
+  leave it out while editing.
+- *Copy value* copies the number alone, *Copy "name = value"* what the row shows.
+  The filter searches the number, not the unit.
+- The [pinned properties](pinned-properties.md) show it too.
+
+## Sections
+
+```cpp
+registration::class_<Engine>("Engine")
+    .property("name", &Engine::name)
+    .property("thrust", &Engine::thrust)(metadata(rpe::hint::Category, "Performance"))
+    .property("rpm", &Engine::rpm)(metadata(rpe::hint::Category, "Performance"))
+    .property("mode", &Engine::mode)(metadata(rpe::hint::Category, "State"));
+```
+
+- Properties without a category come first, then each section in the order its
+  first property is registered. Works inside structs too.
+- A section starts open. Close it with its arrow or a double-click; it stays
+  closed for that type.
+- The filter also matches a section's name, and then shows all of it.
+- Only the layout changes: property **paths**, pins and the pin list are the same
+  with and without categories (`thrust`, never `Performance.thrust`).
+
+## Enumerator labels
+
+The labels are metadata of the **enumeration**, keyed by the enumerator's name:
+
+```cpp
+registration::enumeration<Mode>("Mode")(
+    value("Idle", Mode::Idle),
+    value("AutoLand", Mode::AutoLand),
+    metadata("AutoLand.DisplayName", "Automatic landing"),
+    metadata("AutoLand.Tooltip", "Follows the glide path"));
+```
+
+- The label is shown everywhere the value is: the grid, its drop-down list, a flags
+  enum (`Low fuel | Too fast`), the pinned properties. An enumerator without one
+  shows its name.
+- Paths keep the name: an enum map key is `hours.[AutoLand]`.
+- Write these keys as string literals, as above. (They are the exception to
+  [the rule below](#why-the-constants-and-never-strings): RTTR compares a literal
+  key by its text.)
+- Give each enumerator a label of its own: the mirror sends a value on when its
+  text changes, so two values that read the same look like no change.
+- A value no enumerator has shows as its number.
+
 ## Editors by type
 
 | Type | Editor |
@@ -87,7 +153,9 @@ folder; a hint pins the dialog kind.
 | `std::string_view`, `std::wstring_view` | read-only |
 
 Float **display** precision is global: `rpe::TypeRenderer::setFloatDecimals(3)`
-(the `Decimals` hint is for the editor only).
+(the `Decimals` hint is for the editor only). A value too small for those digits
+gets up to 6, so it doesn't read as zero: `0.0002`, not `0`. Below that it is `0`
+(float noise). With `setFloatDecimals(0)` numbers are whole, always.
 
 ## Quick-edit helpers
 
@@ -258,7 +326,7 @@ is the same either way; just use the constants.
 - **`Flags` without `RPE_REGISTER_FLAGS(E)`** displays fine, but a combined value
   can't be written back: RTTR 0.9.6 can't build an enum from an integer without
   the compile-time type.
-- **Map keys** are never editable; string keys containing `.` or `]` can't be
+- **Map keys** are never editable; a string key containing `].` can't be
   addressed by path (so can't be pinned or edited through the mirror).
 - **A getter returning a struct by value** makes every field below it read-only
   — by design. Register a setter (or the field itself) if it should be editable.

@@ -166,7 +166,7 @@ Under an `@` line:
   component.
 
 Where the file says nothing, the property's RTTR hints are used
-(`rpe::hint::Label`, `Min`, `Max`, `Step`, `Decimals`; see
+(`rpe::hint::Label`, `Min`, `Max`, `Step`, `Decimals`, and `Units` after the value; see
 [editor-hints](editor-hints.md)). The file wins.
 
 A malformed line (not `Component.field`, an unknown option, a number that
@@ -292,6 +292,13 @@ Driving it without a browser is also possible: `pinWidget.setMirror(&mirror)`
 (or `setChannel(mirror.channel())`) plus the `pin()` calls above.
 
 ## Producer-side notes
+
+While the widget is **hidden** (a closed dock, another tab) the simulation reads no
+pinned values at all; it only keeps following which entities the rows belong to.
+Shown again, every value comes with the next frame. If none comes within a second
+(the simulation is standing still), the cells show `…` rather than old values.
+Host code that uses the channel itself: `MirrorChannel::setPinValuesPaused(gen,
+paused)`, `gen` being what `setPins` returned; a new `setPins` starts unpaused.
 
 Pins are mirrored every pump independently of the selection, deduplicated per
 pin (unchanged values publish nothing), and their component resolution is

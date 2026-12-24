@@ -187,12 +187,28 @@ namespace rpe
         std::lock_guard<std::mutex> lk(_m);
         _pins = pins;
         _pinsChanged = true;
+        _pinValuesPaused = false;
         return ++_pinsGeneration;
+    }
+
+    void MirrorChannel::setPinValuesPaused(quint64 pinsGeneration, bool paused)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (pinsGeneration != _pinsGeneration || paused == _pinValuesPaused)
+        {
+            return;
+        }
+        _pinValuesPaused = paused;
+        _pinsChanged = _pinsChanged || !paused; // resumed: they all go out again
     }
 
     void MirrorChannel::releasePins(quint64 pinsGeneration, quint64 autoPinsGeneration)
     {
         std::lock_guard<std::mutex> lk(_m);
+        if (pinsGeneration == _pinsGeneration)
+        {
+            _pinValuesPaused = false;
+        }
         if (pinsGeneration == _pinsGeneration && !_pins.isEmpty())
         {
             _pins.clear();
@@ -444,6 +460,7 @@ namespace rpe
         in.pins = _pins;
         in.pinsChanged = _pinsChanged;
         _pinsChanged = false;
+        in.pinValuesPaused = _pinValuesPaused;
         in.autoPins = _autoPins;
         in.autoPinsChanged = _autoPinsChanged;
         in.autoPinsGeneration = _autoPinsGeneration;

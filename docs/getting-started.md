@@ -151,7 +151,7 @@ of the policy — see [threading-mirror.md](threading-mirror.md).
 ## Trimmings
 
 ```cpp
-rpe::TypeRenderer::setFloatDecimals(3);        // float display precision (default 3)
+rpe::TypeRenderer::setFloatDecimals(3);        // float display precision (default 3; a smaller value shows up to 6)
 editor->setToolbarVisible(false);              // hide the filter/reset row
 editor->setReadOnly(true);                     // inspector-only
 editor->setDragToScrubEnabled(false);          // no drag-on-name value scrubbing (on by default)
@@ -161,6 +161,10 @@ qApp->setStyleSheet(rpe::darkStyleSheet());    // built-in dark theme (optional)
 **Right-click a row** for *Copy value*, *Copy name* and *Copy "name = value"*
 (also in read-only mode), *Freeze value* / *Back to live value*, *Unfreeze
 all*, and — when enabled — *Pin* / *Unpin* and *Copy line for pin list*.
+
+Properties can also carry a **unit** (`12.5 kN`), be grouped into collapsible
+**sections**, and show readable **enum labels** — see
+[editor-hints.md](editor-hints.md#units).
 
 The toolbar **filter** matches a row's **value** as well as its name, so typing
 `7.5`, `true`, or a struct's `[1, 2]` summary narrows the tree. It only re-runs

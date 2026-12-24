@@ -1,6 +1,6 @@
 #include "rpe/core/PropertySearch.h"
 
-#include "rpe/core/EditorHints.h"
+#include "rpe/core/HintReader.h"
 #include "rpe/core/NamedElement.h"
 #include "rpe/core/TypeRenderer.h"
 
@@ -15,34 +15,13 @@ namespace rpe
         // The name the tree shows: the Label hint, else the property's name.
         QString displayName(const rttr::property& p)
         {
-            const rttr::variant m = p.get_metadata(hint::Label);
-            if (m.is_valid())
-            {
-                if (m.get_type() == rttr::type::get<const char*>())
-                {
-                    const char* c = m.get_value<const char*>();
-                    if (c && *c)
-                    {
-                        return QString::fromUtf8(c);
-                    }
-                }
-                else
-                {
-                    bool ok = false;
-                    const std::string s = m.to_string(&ok);
-                    if (ok && !s.empty())
-                    {
-                        return QString::fromStdString(s);
-                    }
-                }
-            }
-            return QString::fromStdString(p.get_name().to_string());
+            const QString label = hint::readString(p, hint::Label);
+            return label.isEmpty() ? QString::fromStdString(p.get_name().to_string()) : label;
         }
 
         bool isFlags(const rttr::property& p)
         {
-            const rttr::variant m = p.get_metadata(hint::Flags);
-            return m.is_valid() && m.can_convert<bool>() && m.to_bool();
+            return hint::readBool(p, hint::Flags);
         }
 
         // Could the needle occur in a number's text ("12.500", "-3", "1e-05")? If it
@@ -87,6 +66,13 @@ namespace rpe
             bool has(const QString& text) const
             {
                 return !text.isEmpty() && text.contains(needle, Qt::CaseInsensitive);
+            }
+
+            // By its name, or by its section's: a section whose header matches shows
+            // what is in it (hint::Category).
+            bool nameMatches(const rttr::property& p) const
+            {
+                return has(displayName(p)) || has(hint::readString(p, hint::Category));
             }
 
             // How many rows INSIDE a container's value match: each element's text,
@@ -165,7 +151,7 @@ namespace rpe
             // value) or, if it expands, its name's row plus the rows below.
             int countField(const rttr::property& p, const rttr::instance& obj, int depth)
             {
-                const bool nameHit = has(displayName(p));
+                const bool nameHit = nameMatches(p);
                 const rttr::type pt = TypeRenderer::rawType(p.get_type());
                 if (expandsType(pt))
                 {
@@ -198,7 +184,7 @@ namespace rpe
                 const rttr::instance obj(v);
                 const rttr::type vt = ne.value.is_valid() ? TypeRenderer::rawType(ne.value.get_type()) : rttr::type::get<void>();
                 const bool valueOnRow = ne.value.is_valid() && !expandsType(vt);
-                bool row = has(TypeRenderer::toDisplayString(ne.label.get_value(obj)));
+                bool row = has(TypeRenderer::keyString(ne.label.get_value(obj)));
                 if (!row && valueOnRow && (numeric || !isNumber(vt)))
                 {
                     row = valueMatches(ne.value, ne.value.get_value(obj));
@@ -261,11 +247,10 @@ namespace rpe
                     {
                         return;
                     }
-                    const QString name = displayName(p);
                     const QString path = prefix.isEmpty() ? QString::fromStdString(p.get_name().to_string())
                                                           : prefix + QLatin1Char('.') + QString::fromStdString(p.get_name().to_string());
                     const rttr::type pt = p.get_type();
-                    const bool nameHit = has(name);
+                    const bool nameHit = nameMatches(p);
                     const rttr::type raw = TypeRenderer::rawType(pt);
 
                     if (raw.is_sequential_container() || raw.is_associative_container())

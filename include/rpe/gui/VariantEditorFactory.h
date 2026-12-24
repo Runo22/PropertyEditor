@@ -26,7 +26,7 @@ namespace rpe::varedit
     //  path → file/dir picker, string → line edit / multi-line, etc.
     // ─────────────────────────────────────────────────────────────────────────────
 
-    // Optional numeric metadata (min/max/step/decimals) and the bitmask-enum flag.
+    // Optional numeric metadata (min/max/step/decimals/units) and the bitmask-enum flag.
     // Empty optionals fall back to per-editor defaults inside makeEditor().
     struct EditorHints
     {
@@ -35,6 +35,7 @@ namespace rpe::varedit
         std::optional<double> step;
         std::optional<int> decimals;
         bool flags = false; // enum is a bitmask (use FlagsEditor instead of a combo)
+        QString units;      // rpe::hint::Units — shown after the number in its spin box
     };
 
     // The range of an integer type, as far as a spin box (int) can go: 0 … 255 for

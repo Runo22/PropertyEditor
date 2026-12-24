@@ -1,9 +1,11 @@
 #include "rpe/core/TypeRenderer.h"
 
+#include "rpe/core/HintReader.h"
 #include "rpe/core/OptionalSupport.h"
 
 #include <QColor>
 #include <QDateTime>
+#include <QLocale>
 #include <QStringList>
 #include <QVector>
 #include <QtGlobal>
@@ -60,6 +62,29 @@ namespace rpe
                 s = QStringLiteral("0");
             }
             return s;
+        }
+
+        // As a value is shown: the global precision — with more digits for a value
+        // below its last one, which would otherwise read as zero.
+        QString displayFloating(double v)
+        {
+            int decimals = TypeRenderer::floatDecimals();
+            if (decimals > 0 && v != 0.0 && std::abs(v) < std::pow(10.0, -decimals))
+            {
+                decimals = std::max(decimals, TypeRenderer::kSmallValueDecimals);
+            }
+            return formatFloating(v, decimals);
+        }
+
+        QString toQString(const rttr::string_view& s)
+        {
+            return QString::fromUtf8(s.data(), static_cast<int>(s.size()));
+        }
+
+        bool isNumberType(rttr::type t)
+        {
+            const rttr::type r = TypeRenderer::rawType(t);
+            return r.is_arithmetic() && r != rttr::type::get<bool>();
         }
 
         // Render a string_view-like (pointer, length) pair defensively.
@@ -352,7 +377,7 @@ namespace rpe
         const rttr::string_view exact = en.value_to_name(v);
         if (!exact.empty())
         {
-            return QString::fromUtf8(exact.data(), static_cast<int>(exact.size()));
+            return enumLabel(en, exact);
         }
 
         const qint64 bits = enumBits(v);
@@ -370,7 +395,7 @@ namespace rpe
         {
             const rttr::variant nv = en.name_to_value(nm);
             const qint64 nb = enumBits(nv);
-            flags.append({ QString::fromUtf8(nm.data(), static_cast<int>(nm.size())), nb });
+            flags.append({ enumLabel(en, nm), nb });
         }
 
         if (bits == 0)
@@ -435,11 +460,11 @@ namespace rpe
         }
         if (t == rttr::type::get<float>())
         {
-            return formatFloating(static_cast<double>(v.get_value<float>()), floatDecimals());
+            return displayFloating(static_cast<double>(v.get_value<float>()));
         }
         if (t == rttr::type::get<double>())
         {
-            return formatFloating(v.get_value<double>(), floatDecimals());
+            return displayFloating(v.get_value<double>());
         }
         if (t == rttr::type::get<std::string>())
         {
@@ -513,7 +538,27 @@ namespace rpe
 
         if (t.is_arithmetic())
         {
-            // Signed / unsigned integers of any width go through string conversion.
+            // The ones RTTR's converter may not know (see toDouble).
+            if (t == rttr::type::get<long>())
+            {
+                return QString::number(v.get_value<long>());
+            }
+            if (t == rttr::type::get<unsigned long>())
+            {
+                return QString::number(v.get_value<unsigned long>());
+            }
+            if (t == rttr::type::get<long long>())
+            {
+                return QString::number(v.get_value<long long>());
+            }
+            if (t == rttr::type::get<unsigned long long>())
+            {
+                return QString::number(v.get_value<unsigned long long>());
+            }
+            if (t == rttr::type::get<long double>())
+            {
+                return displayFloating(static_cast<double>(v.get_value<long double>()));
+            }
             rttr::variant conv = v;
             if (conv.convert(rttr::type::get<int64_t>()))
             {
@@ -527,10 +572,23 @@ namespace rpe
 
         if (t.is_enumeration())
         {
-            const rttr::string_view name = t.get_enumeration().value_to_name(v);
+            const rttr::enumeration en = t.get_enumeration();
+            const rttr::string_view name = en.value_to_name(v);
             if (!name.empty())
             {
-                return QString::fromUtf8(name.data(), static_cast<int>(name.size()));
+                return enumLabel(en, name);
+            }
+            // A value no enumerator has: its number (the type's name would look the
+            // same for each of them — the mirror tells values apart by this text).
+            rttr::variant number = v;
+            if (number.convert(rttr::type::get<int64_t>()))
+            {
+                return QString::number(number.get_value<int64_t>());
+            }
+            number = v;
+            if (number.convert(rttr::type::get<uint64_t>()))
+            {
+                return QString::number(number.get_value<uint64_t>());
             }
         }
 
@@ -564,6 +622,92 @@ namespace rpe
         }
 
         return QString::fromStdString(t.get_name().to_string());
+    }
+
+    QString TypeRenderer::keyString(const rttr::variant& vIn)
+    {
+        const rttr::variant v = unwrap(vIn);
+        const rttr::type t = v.get_type();
+        if (t.is_enumeration())
+        {
+            const rttr::string_view name = t.get_enumeration().value_to_name(v);
+            if (!name.empty())
+            {
+                return toQString(name);
+            }
+        }
+        const QString shown = toDisplayString(vIn);
+        // A rounded number wouldn't find its key again: as many digits as it takes.
+        if (t == rttr::type::get<double>())
+        {
+            const double d = v.get_value<double>();
+            return shown.toDouble() == d ? shown : QString::number(d, 'g', QLocale::FloatingPointShortest);
+        }
+        if (t == rttr::type::get<float>())
+        {
+            const float f = v.get_value<float>();
+            QString s = shown;
+            for (int digits = 6; digits <= 9 && s.toFloat() != f; ++digits)
+            {
+                s = QString::number(static_cast<double>(f), 'g', digits);
+            }
+            return s;
+        }
+        return shown;
+    }
+
+    QString TypeRenderer::enumLabel(const rttr::enumeration& e, const rttr::string_view& name)
+    {
+        const QString label = hint::text(e.get_metadata(name.to_string() + ".DisplayName"));
+        return label.isEmpty() ? toQString(name) : label;
+    }
+
+    QString TypeRenderer::enumTooltip(const rttr::enumeration& e, const rttr::string_view& name)
+    {
+        return hint::text(e.get_metadata(name.to_string() + ".Tooltip"));
+    }
+
+    QString TypeRenderer::unitSuffix(const QString& units)
+    {
+        if (units.isEmpty() || units == QStringLiteral("\u00B0"))
+        {
+            return units; // 45 degrees: the sign right after the number
+        }
+        return QLatin1Char(' ') + units;
+    }
+
+    bool TypeRenderer::unitsApplyTo(rttr::type tIn)
+    {
+        if (isNumberType(tIn))
+        {
+            return true;
+        }
+        const rttr::type t = rawType(tIn);
+        if (t.is_sequential_container() || t.is_associative_container())
+        {
+            // vector<T, …>, array<T, N>: the elements; map<K, V, …>: the values.
+            const auto args = t.get_template_arguments();
+            auto it = args.begin();
+            if (t.is_associative_container() && it != args.end())
+            {
+                ++it;
+            }
+            return it != args.end() && isNumberType(*it);
+        }
+        const auto props = t.get_properties();
+        return !props.empty()
+            && std::all_of(props.begin(), props.end(), [](const rttr::property& p) { return isNumberType(p.get_type()); });
+    }
+
+    QString TypeRenderer::withUnits(const QString& text, const rttr::variant& vIn, const QString& units)
+    {
+        if (units.isEmpty() || !vIn.is_valid()
+            || (OptionalBridge::isOptional(vIn.get_type()) && !OptionalBridge::hasValue(vIn)))
+        {
+            return text;
+        }
+        const rttr::variant v = unwrap(vIn);
+        return v.is_valid() && !isNullPointer(v) && unitsApplyTo(v.get_type()) ? text + unitSuffix(units) : text;
     }
 
     namespace
@@ -669,6 +813,30 @@ namespace rpe
             out += QLatin1Char('}');
         }
     } // namespace
+
+    double TypeRenderer::toDouble(const rttr::variant& vIn, bool* ok)
+    {
+        const rttr::variant v = unwrap(vIn);
+        const rttr::type t = v.get_type();
+        const auto as = [&](auto value) {
+            if (ok)
+            {
+                *ok = true;
+            }
+            return static_cast<double>(value);
+        };
+        if (t == rttr::type::get<long>())
+            return as(v.get_value<long>());
+        if (t == rttr::type::get<unsigned long>())
+            return as(v.get_value<unsigned long>());
+        if (t == rttr::type::get<long long>())
+            return as(v.get_value<long long>());
+        if (t == rttr::type::get<unsigned long long>())
+            return as(v.get_value<unsigned long long>());
+        if (t == rttr::type::get<long double>())
+            return as(v.get_value<long double>());
+        return v.to_double(ok);
+    }
 
     QString TypeRenderer::floatingText(double v, int decimals)
     {

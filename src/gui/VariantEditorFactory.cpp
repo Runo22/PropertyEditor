@@ -215,16 +215,22 @@ namespace rpe::varedit
                 for (const auto& n : en.get_names())
                 {
                     const rttr::variant nv = en.name_to_value(n);
-                    flags.append({ QString::fromUtf8(n.data(), static_cast<int>(n.size())),
-                                   TypeRenderer::enumBits(nv) });
+                    flags.append({ TypeRenderer::enumLabel(en, n), TypeRenderer::enumBits(nv) });
                 }
                 flagsEd->setFlags(flags);
                 return flagsEd;
             }
+            // Each item shows the enumerator's label and carries its name: that is
+            // what the value is read from (two may share a label).
             auto* cb = new QComboBox(parent);
-            for (const auto& n : t.get_enumeration().get_names())
+            const rttr::enumeration en = t.get_enumeration();
+            for (const auto& n : en.get_names())
             {
-                cb->addItem(QString::fromUtf8(n.data(), static_cast<int>(n.size())));
+                cb->addItem(TypeRenderer::enumLabel(en, n), QString::fromUtf8(n.data(), static_cast<int>(n.size())));
+                if (const QString tip = TypeRenderer::enumTooltip(en, n); !tip.isEmpty())
+                {
+                    cb->setItemData(cb->count() - 1, tip, Qt::ToolTipRole);
+                }
             }
             polishChoiceList(cb);
             return cb;
@@ -234,7 +240,15 @@ namespace rpe::varedit
         if (isFloatType(t))
         {
             auto* sb = new DecimalSpinBox(parent);
-            sb->setDecimals(hints.decimals.value_or(4));
+            if (hints.decimals)
+            {
+                sb->setDecimals(*hints.decimals);
+            }
+            else
+            {
+                sb->setAutoDecimals();
+            }
+            sb->setSuffix(TypeRenderer::unitSuffix(hints.units));
             sb->setRange(hints.min.value_or(-1e15), hints.max.value_or(1e15));
             sb->setSingleStep(hints.step.value_or(0.1));
             return maybeSlider(sb, hints.min.value_or(0), hints.max.value_or(0), ed, hints, parent);
@@ -266,6 +280,7 @@ namespace rpe::varedit
             };
             sb->setRange(hints.min ? within(std::ceil(*hints.min)) : typeLo, hints.max ? within(std::floor(*hints.max)) : typeHi);
             sb->setSingleStep(hints.step ? static_cast<int>(std::clamp(*hints.step, 1.0, 1e9)) : 1);
+            sb->setSuffix(TypeRenderer::unitSuffix(hints.units));
             return maybeSlider(sb, sb->minimum(), sb->maximum(), ed, hints, parent);
         }
 
@@ -338,10 +353,8 @@ namespace rpe::varedit
             if (t.is_enumeration())
             {
                 const rttr::string_view n = t.get_enumeration().value_to_name(v);
-                if (!n.empty())
-                {
-                    cb->setCurrentText(QString::fromUtf8(n.data(), static_cast<int>(n.size())));
-                }
+                // A value no enumerator names: none is chosen (not the first one).
+                cb->setCurrentIndex(n.empty() ? -1 : cb->findData(QString::fromUtf8(n.data(), static_cast<int>(n.size()))));
             }
             return;
         }
@@ -359,9 +372,13 @@ namespace rpe::varedit
             {
                 sb->setValue(static_cast<double>(TypeRenderer::chronoCount(v)));
             }
+            else if (auto* ds = dynamic_cast<DecimalSpinBox*>(sb))
+            {
+                ds->showValue(TypeRenderer::toDouble(v));
+            }
             else
             {
-                sb->setValue(v.to_double());
+                sb->setValue(TypeRenderer::toDouble(v));
             }
             return;
         }
@@ -485,9 +502,9 @@ namespace rpe::varedit
         }
         else if (auto* combo = qobject_cast<QComboBox*>(editor))
         {
-            if (t.is_enumeration())
+            if (t.is_enumeration() && combo->currentIndex() >= 0)
             {
-                newVal = t.get_enumeration().name_to_value(combo->currentText().toStdString());
+                newVal = t.get_enumeration().name_to_value(combo->currentData().toString().toStdString());
             }
         }
         else if (auto* dte = qobject_cast<QDateTimeEdit*>(editor))
@@ -549,13 +566,11 @@ namespace rpe::varedit
             {
                 const rttr::type r = TypeRenderer::rawType(t);
                 if (r == rttr::type::get<float>() || r == rttr::type::get<double>() || r == rttr::type::get<long double>())
-                    value = v.to_double();
-                else if (r == rttr::type::get<unsigned char>() || r == rttr::type::get<unsigned short>()
-                         || r == rttr::type::get<unsigned int>() || r == rttr::type::get<unsigned long>()
-                         || r == rttr::type::get<unsigned long long>())
-                    value = QVariant::fromValue<qulonglong>(v.to_uint64());
+                    value = TypeRenderer::toDouble(v);
                 else
-                    value = QVariant::fromValue<qlonglong>(v.to_int64());
+                    // Digit for digit. (Not to_int64: RTTR doesn't know long on Windows
+                    // or long long on Linux, so every value would be 0 — "unchanged".)
+                    value = TypeRenderer::toDisplayString(v);
             }
             else if (t == rttr::type::get<std::string>())
             {

@@ -71,7 +71,7 @@ What runs when:
 
 | Work | Cadence | Cost drivers |
 |---|---|---|
-| Pump (watched-leaf reads + dedup) | every frame, capped by `setMaxPumpRateHz` | number of visible/pinned leaves |
+| Pump (watched-leaf reads + dedup) | every frame, capped by `setMaxPumpRateHz` | number of visible/pinned leaves; none for the pins while the pinned-properties widget is hidden |
 | Entity-list scan | `setScanIntervalsMs` first arg (forced by filter/structural changes) | world size; the `requiredComponent` filter narrows the query. Work is sliced by `setScanBudgetMsPerPump` (default 1 ms), so a big world costs a flat ~1 ms/pump instead of one spike; `pumpStats().lastScanMs` reports the whole cycle's total. |
 | Prefab list | second arg (forced by structural edits / group-tag changes) | number of prefabs |
 | Search all components | only while the property filter has text: a round every ~250 ms, sliced at ~0.2 ms per pump | the selected entity's component count and size (see [ecs-browser](ecs-browser.md#search-all-components)) |

@@ -242,6 +242,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_executable(rpe_search_arrays_test test/search_arrays_test.cpp)
     target_link_libraries(rpe_search_arrays_test PRIVATE rpe_gui)
 
+    add_executable(rpe_hidden_pins_test test/hidden_pins_test.cpp)
+    target_link_libraries(rpe_hidden_pins_test PRIVATE rpe_gui)
+
     add_executable(rpe_array_pin_test test/array_pin_test.cpp)
     target_link_libraries(rpe_array_pin_test PRIVATE rpe_gui)
 
@@ -330,6 +333,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_display_format_test test/display_format_test.cpp)
     target_link_libraries(rpe_display_format_test PRIVATE rpe_core)
+
+    add_executable(rpe_display_hints_test test/display_hints_test.cpp)
+    target_link_libraries(rpe_display_hints_test PRIVATE rpe_gui)
 
     add_executable(rpe_nested_array_update_test test/nested_array_update_test.cpp)
     target_link_libraries(rpe_nested_array_update_test PRIVATE rpe_gui)

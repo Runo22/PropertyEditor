@@ -64,9 +64,10 @@ namespace rpe
                 // An ARRAY whose NAME matches shows its elements — all of them, named
                 // elements or plain values or structs: "inventory" lists what's in it.
                 // (By name only: a value match like "[3]" would open every 3-long one.)
+                // So does a SECTION (hint::Category) whose header matches.
                 for (QModelIndex a = idx.parent(); a.isValid(); a = a.parent())
                 {
-                    if (a.data(IsArrayRole).toBool()
+                    if ((a.data(IsArrayRole).toBool() || a.data(IsCategoryRole).toBool())
                         && a.siblingAtColumn(0).data(Qt::DisplayRole).toString().contains(_text, Qt::CaseInsensitive))
                     {
                         return true;
@@ -116,8 +117,9 @@ namespace rpe
         // The NAME column. Without a filter (or a match) the style draws the row as
         // usual. With one, the style still draws everything but the text, and the
         // text is drawn in the view's font and the row's colour with the matched
-        // part bold in the accent colour. Group headers (the grouped view) are the
-        // view's own font in bold, with their match count appended.
+        // part bold in the accent colour. Group headers (the grouped view) and
+        // section headers (hint::Category) are the view's own font in bold, the
+        // group ones with their match count appended.
         class NameDelegate : public QStyledItemDelegate
         {
         public:
@@ -131,7 +133,7 @@ namespace rpe
             void initStyleOption(QStyleOptionViewItem* o, const QModelIndex& index) const override
             {
                 QStyledItemDelegate::initStyleOption(o, index);
-                if (index.data(IsGroupRole).toBool())
+                if (index.data(IsGroupRole).toBool() || index.data(IsCategoryRole).toBool())
                 {
                     o->font.setBold(true); // the view's font, bold — not the app default
                     o->fontMetrics = QFontMetrics(o->font);
@@ -368,8 +370,9 @@ namespace rpe
         // when the text changed, before rows that come in LATER existed: an array's
         // elements arriving from the mirror, a group whose first match just came in.
         // Open those too (queued: the view handles the insert first).
+        // Sections (hint::Category) in rows that come in later start open too.
         connect(_proxy, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex& parent, int first, int last) {
-            if (_filter->text().trimmed().isEmpty())
+            if (_filter->text().trimmed().isEmpty() && !_model->hasCategories())
             {
                 return;
             }
@@ -380,11 +383,18 @@ namespace rpe
             }
             const QPersistentModelIndex under(parent);
             QMetaObject::invokeMethod(this, [this, rows, under] {
+                const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
+                for (const QPersistentModelIndex& r : rows)
+                {
+                    if (r.isValid())
+                    {
+                        _openCategories(r);
+                    }
+                }
                 if (_filter->text().trimmed().isEmpty())
                 {
                     return;
                 }
-                const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
                 for (QModelIndex p = under; p.isValid(); p = p.parent())
                 {
                     _view->expand(p);
@@ -397,6 +407,14 @@ namespace rpe
                     }
                 }
             }, Qt::QueuedConnection);
+        });
+        // A header row has nothing to edit: a double-click opens / closes it.
+        connect(_view, &QTreeView::doubleClicked, this, [this](const QModelIndex& idx) {
+            const QModelIndex row = idx.siblingAtColumn(0);
+            if (row.data(IsGroupRole).toBool() || row.data(IsCategoryRole).toBool())
+            {
+                _view->setExpanded(row, !_view->isExpanded(row));
+            }
         });
         connect(_resetBtn, &QToolButton::clicked, this, &PropertyEditor::_onResetAll);
         connect(_view, &QTreeView::customContextMenuRequested, this, &PropertyEditor::_onContextMenu);
@@ -435,10 +453,15 @@ namespace rpe
         });
     }
 
-    void PropertyEditor::_forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn) const
+    void PropertyEditor::_forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn,
+                                           const QModelIndex& under) const
     {
         QList<QModelIndex> stack;
-        for (int r = _proxy->rowCount({}) - 1; r >= 0; --r)
+        if (under.isValid())
+        {
+            stack.append(under);
+        }
+        for (int r = under.isValid() ? -1 : _proxy->rowCount({}) - 1; r >= 0; --r)
         {
             stack.append(_proxy->index(r, 0, {}));
         }
@@ -456,6 +479,56 @@ namespace rpe
                 stack.append(_proxy->index(r, 0, idx));
             }
         }
+    }
+
+    // Section headers (hint::Category) in `under` (default: everywhere): open, unless
+    // the user closed that one, and across both columns.
+    void PropertyEditor::_openCategories(const QModelIndex& under)
+    {
+        if (!_model->hasCategories())
+        {
+            return;
+        }
+        const QSet<QString> closed = _filtering ? QSet<QString>() : _collapsedByType.value(_boundTypeName);
+        _forEachParentRow(
+            [&](const QModelIndex& idx, const QString& path) {
+                if (!idx.data(IsCategoryRole).toBool())
+                {
+                    return;
+                }
+                _view->setFirstColumnSpanned(idx.row(), idx.parent(), true);
+                if (!closed.contains(path))
+                {
+                    _view->expand(idx);
+                    _model->setPathExpanded(path, true);
+                }
+            },
+            under);
+    }
+
+    // A row of the bound object itself, not of something inside it: a section header
+    // doesn't count as a level.
+    bool PropertyEditor::_isTopLevel(const QModelIndex& idx)
+    {
+        const QModelIndex p = idx.parent();
+        return !p.isValid() || (!p.parent().isValid() && p.data(IsCategoryRole).toBool());
+    }
+
+    // The top level open, what is inside it closed.
+    void PropertyEditor::_expandTopLevel()
+    {
+        _view->expandToDepth(0);
+        if (!_model->hasCategories())
+        {
+            return;
+        }
+        _openCategories();
+        _forEachParentRow([this](const QModelIndex& idx, const QString&) {
+            if (_isTopLevel(idx))
+            {
+                _view->expand(idx);
+            }
+        });
     }
 
     // Bulk expansion calls (expandAll / expandToDepth / collapseAll) do not
@@ -478,7 +551,7 @@ namespace rpe
         _openByDefault = false;
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
         _model->bindType(type);
-        _view->expandToDepth(0);
+        _expandTopLevel();
         _pushExpansionState();
         _updateResetEnabled(); // a fresh schema has no frozen nodes
         _updateEmptyHint(type);
@@ -492,6 +565,7 @@ namespace rpe
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
         _model->bindGroups(groups);
         _view->expandAll();
+        _openCategories();
         _pushExpansionState();
         _updateResetEnabled();
         _emptyHint->setVisible(false);
@@ -752,19 +826,32 @@ namespace rpe
                     stack.append(_proxy->index(r, 0, idx));
                 }
             }
-            else if (!idx.data(IsArrayRole).toBool() && rows <= 4)
+            else if (!idx.data(IsArrayRole).toBool() && !idx.data(IsCategoryRole).toBool())
             {
                 // A collapsed small struct shows a "[a, b]" summary of its direct
                 // leaf children — those leaves must be watched even though their
                 // rows are hidden, or the summary would stay forever blank in
                 // mirror mode. Nested structs inside it render as "…" and need no
                 // watch.
-                for (int r = 0; r < rows; ++r)
+                QList<QModelIndex> fields;
+                for (int r = 0; r < rows && fields.size() <= 4; ++r)
                 {
                     const QModelIndex c = _proxy->index(r, 0, idx);
-                    if (_proxy->rowCount(c) == 0)
+                    if (!c.data(IsCategoryRole).toBool())
                     {
-                        out.append(c.data(PropertyPathRole).toString());
+                        fields << c;
+                        continue;
+                    }
+                    for (int g = 0; g < _proxy->rowCount(c); ++g) // a section's are its fields too
+                    {
+                        fields << _proxy->index(g, 0, c);
+                    }
+                }
+                for (int i = 0; fields.size() <= 4 && i < fields.size(); ++i)
+                {
+                    if (_proxy->rowCount(fields[i]) == 0)
+                    {
+                        out.append(fields[i].data(PropertyPathRole).toString());
                     }
                 }
             }
@@ -983,7 +1070,7 @@ namespace rpe
                     _scrubPressX = me->pos().x();
                     _scrubValue = idx.siblingAtColumn(1);
                     const rttr::variant v = TypeRenderer::unwrap(_scrubValue.data(RttrVariantRole).value<rttr::variant>());
-                    _scrubStart = _scrubLast = v.is_valid() ? v.to_double() : 0.0;
+                    _scrubStart = _scrubLast = v.is_valid() ? TypeRenderer::toDouble(v) : 0.0;
                 }
                 return false;
             }
@@ -1066,6 +1153,7 @@ namespace rpe
         _filtering = filtering;
         static_cast<PropertyFilterProxy*>(_proxy)->setFilterText(text);
         _view->viewport()->update(); // the name column highlights the new text
+        _openCategories();
         if (filtering)
         {
             _view->expandAll();
@@ -1075,7 +1163,7 @@ namespace rpe
             const QHash<QString, bool> open = _openBeforeFilter;
             _openBeforeFilter.clear();
             _forEachParentRow([this, &open](const QModelIndex& idx, const QString& path) {
-                _view->setExpanded(idx, open.value(path, _openByDefault || !idx.parent().isValid()));
+                _view->setExpanded(idx, open.value(path, _openByDefault || _isTopLevel(idx) || idx.data(IsCategoryRole).toBool()));
             });
         }
         else if (_openByDefault)
@@ -1084,7 +1172,7 @@ namespace rpe
         }
         else
         {
-            _view->expandToDepth(0);
+            _expandTopLevel();
         }
         _pushExpansionState();
         emit filterTextChanged(text.trimmed());
@@ -1107,22 +1195,34 @@ namespace rpe
         const QString path = srcIdx.data(PropertyPathRole).toString();
         const bool hasLocalEdit = srcIdx.data(HasLocalEditRole).toBool();
         const QString name = srcIdx.siblingAtColumn(0).data(Qt::DisplayRole).toString();
-        const QString value = srcIdx.siblingAtColumn(1).data(Qt::DisplayRole).toString();
+        // The value alone — no unit (hint::Units), so it can be pasted into another
+        // field — and for an open struct too, whose cell is blank. As shown, with its
+        // unit, next to the name.
+        const QString value = srcIdx.siblingAtColumn(1).data(FilterValueRole).toString();
+        const QString cell = srcIdx.siblingAtColumn(1).data(Qt::DisplayRole).toString();
+        const QString shown = cell.isEmpty() ? value : cell;
+        const bool header = srcIdx.data(IsGroupRole).toBool() || srcIdx.data(IsCategoryRole).toBool();
 
         QMenu menu(this);
         // Copy the row's text to the clipboard — available regardless of read-only /
         // pinning, since it never mutates anything.
-        connect(menu.addAction(tr("Copy value")), &QAction::triggered, this,
-                [value] { QApplication::clipboard()->setText(value); });
+        if (!header) // a header row has no value
+        {
+            connect(menu.addAction(tr("Copy value")), &QAction::triggered, this,
+                    [value] { QApplication::clipboard()->setText(value); });
+        }
         connect(menu.addAction(tr("Copy name")), &QAction::triggered, this,
                 [name] { QApplication::clipboard()->setText(name); });
-        connect(menu.addAction(tr("Copy \"name = value\"")), &QAction::triggered, this,
-                [name, value] { QApplication::clipboard()->setText(name + QStringLiteral(" = ") + value); });
+        if (!header)
+        {
+            connect(menu.addAction(tr("Copy \"name = value\"")), &QAction::triggered, this,
+                    [name, shown] { QApplication::clipboard()->setText(name + QStringLiteral(" = ") + shown); });
+        }
         menu.addSeparator();
         // Freezing makes sense only for a row with a value of its own that could
         // change: not a group header, not a read-only value (it would just stop
         // updating, amber, for no edit that could ever come).
-        const bool freezable = !srcIdx.data(IsGroupRole).toBool() && srcIdx.siblingAtColumn(1).data(ReadOnlyRole).toString().isEmpty();
+        const bool freezable = !header && srcIdx.siblingAtColumn(1).data(ReadOnlyRole).toString().isEmpty();
         if (!isReadOnly() && (freezable || hasLocalEdit))
         {
             if (!hasLocalEdit)
@@ -1137,7 +1237,7 @@ namespace rpe
         }
         // Any row with a value of its own: a leaf, or a whole array / struct (watched
         // as a summary).
-        if (_pinningEnabled && !srcIdx.data(IsGroupRole).toBool())
+        if (_pinningEnabled && !header)
         {
             // A named element is pinned by its NAME, so the pin follows it when the
             // array is reordered or resized (rpe/core/NamedElement.h).

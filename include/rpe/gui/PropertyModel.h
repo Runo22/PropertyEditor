@@ -37,9 +37,10 @@ namespace rpe
         IsArrayRole,      // bool    — true for a sequential/array parent node
         DeclaredTypeRole, // rttr::variant wrapping the node's declared rttr::type
         FlagsRole,        // bool    — true if the enum property carries hint::Flags
-        FilterValueRole,  // QString — value text for filtering (expansion-independent:
-                          //           a collapsed struct's "[a, b]" summary or an
-                          //           array's "[N]" is matchable even while expanded)
+        FilterValueRole,  // QString — the value's text without its unit, for filtering and
+                          //           copying (expansion-independent: a collapsed struct's
+                          //           "[a, b]" summary or an array's "[N]" is matchable
+                          //           even while expanded)
         ReadOnlyRole,     // QString — why the row can't be edited (see rpe::readOnlyReason);
                           //           empty when it can. Drives the lock mark + tooltip.
         InlineVectorRole, // bool    — a struct row of 2–4 writable numeric fields that
@@ -52,6 +53,10 @@ namespace rpe
                           //           what a pin should keep. Same as PropertyPathRole otherwise.
         RowLabelPathRole, // QString — a named element row: its name field's path (to watch
                           //           it in mirror mode); empty otherwise
+        UnitsRole,        // QString — the number's unit (hint::Units, its own or from the
+                          //           struct / array it is in); invalid QVariant if unset
+        IsCategoryRole,   // bool    — the row is a section header (hint::Category): no
+                          //           value, never editable; its path addresses nothing
     };
 
     // How committed edits are applied.
@@ -120,6 +125,11 @@ namespace rpe
         rttr::type boundType() const
         {
             return _boundType;
+        }
+        // Whether any row laid out since the last bind is a section header.
+        bool hasCategories() const
+        {
+            return _hasCategories;
         }
 
         // ── Data ─────────────────────────────────────────────────────────────────
@@ -225,15 +235,21 @@ namespace rpe
     private:
         QModelIndex _indexFromNode(PropertyNode* node, int column = 0) const;
         void _resetRoot();
-        void _buildTree(PropertyNode* parent, rttr::type type, const QString& prefix);
+        void _buildTree(PropertyNode* owner, rttr::type type, const QString& prefix);
         static bool _nestsTooDeep(const PropertyNode* parent, rttr::type type);
         void _refreshNode(PropertyNode* node, const rttr::variant& val);
         void _clearNode(PropertyNode* node); // no value: it and everything under it
         void _refreshSequential(PropertyNode* node, const rttr::variant& val);
         void _rebuildArrayChildren(PropertyNode* node, const rttr::variant& arrayVal);
         void _refreshAssociative(PropertyNode* node, const rttr::variant& val);
+        struct MapEntry
+        {
+            QString key;   // in the row's path (TypeRenderer::keyString)
+            QString shown; // in the name column (an enum key: its label)
+            rttr::variant value;
+        };
         void _rebuildAssocChildren(PropertyNode* node,
-                                   const QVector<QPair<QString, rttr::variant>>& entries,
+                                   const QVector<MapEntry>& entries,
                                    rttr::type valueType);
         // After an edit / reset releases an element: apply the resize its array held
         // back meanwhile (queued — see _catchUpResizes). Empty path: every array.
@@ -259,10 +275,14 @@ namespace rpe
         void _onTypesReleased(const std::vector<rttr::type>& released);
         // Grouped view: the group header above `node` (nullptr if not grouped).
         const PropertyNode* _groupOf(const PropertyNode* node) const;
+        // The section `category` of `parent` (hint::Category), made on first use.
+        PropertyNode* _categoryNode(PropertyNode* parent, const QString& category, const QString& prefix);
+        QString _valueText(const PropertyNode* node) const; // a leaf's, without its unit
         bool _isGroupNode(const PropertyNode* node) const
         {
             return _grouped && node && node->parent() == _root.get();
         }
+        bool _hasCategories = false;
         bool _grouped = false;
         QString _editorPinPath; // the row an open editor pinned (see beginEditorPin)
         QHash<const PropertyNode*, QString> _groupKeys; // header node → key

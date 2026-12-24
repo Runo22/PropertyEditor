@@ -57,7 +57,7 @@ namespace rpe
             return {};
         }
         const rttr::instance obj(v);
-        return TypeRenderer::toDisplayString(ne.label.get_value(obj));
+        return TypeRenderer::keyString(ne.label.get_value(obj)); // it addresses the element ("{armor}")
     }
 
     int findNamedElement(const rttr::variant& containerIn, const QString& label)

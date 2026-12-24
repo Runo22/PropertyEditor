@@ -66,6 +66,18 @@ namespace rpe::hint
     // Tooltip / description (value: const char*).
     inline constexpr Key Tooltip = makeKey("rpe.tooltip");
 
+    // Unit of a number (value: text, UTF-8): metadata(rpe::hint::Units, "kN") shows
+    // "12.5 kN" and keeps the unit in the editor while typing. On a struct or an
+    // array it covers the numbers inside ("position" in "m" → x / y / z in "m"); a
+    // field with its own Units keeps that. Display only: the value isn't converted.
+    inline constexpr Key Units = makeKey("rpe.units");
+
+    // Section of a property (value: text): the properties of a struct sharing one
+    // are shown under a bold, collapsible header row with this text; the ones
+    // without come first, as before. Display only — paths, pins and pin list lines
+    // don't change.
+    inline constexpr Key Category = makeKey("rpe.category");
+
     // Mark a property read-only even in an editable view (value: bool). Also valid
     // as CLASS metadata — class_<T>("T")(metadata(rpe::hint::ReadOnly, true)) —
     // which locks the type wherever it appears (see rpe/core/ReadOnly.h).
@@ -92,6 +104,17 @@ namespace rpe::hint
     // setNamedElementTemplate. See rpe/core/NamedElement.h.
     inline constexpr Key ElementLabel = makeKey("rpe.elementLabel");
     inline constexpr Key ElementValue = makeKey("rpe.elementValue");
+
+    // ENUMERATOR LABELS — metadata of the ENUMERATION. RTTR has no per-enumerator
+    // slot, so the key is text, made of the enumerator's name:
+    //     registration::enumeration<Mode>("Mode")(
+    //         value("AutoLand", Mode::AutoLand),
+    //         metadata("AutoLand.DisplayName", "Automatic landing"),
+    //         metadata("AutoLand.Tooltip", "Follows the glide path down"))
+    // The grid, the pinned properties and the editors' lists show the label; the
+    // value, and a map key of the enum in a path, keep the enumerator's name. Write
+    // the key in place (or as a std::string): a `const char*` constant is compared
+    // by address and not found (see KEYS above). See TypeRenderer::enumLabel.
 
 } // namespace rpe::hint
 
