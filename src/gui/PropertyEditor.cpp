@@ -416,6 +416,10 @@ namespace rpe
             {
                 _collapsedByType[_boundTypeName].remove(path);
             }
+            if (!_bulkExpanding && _filtering && !_openBeforeFilter.isEmpty())
+            {
+                _openBeforeFilter.insert(path, true); // the user's own choice outlives the filter
+            }
         });
         connect(_view, &QTreeView::collapsed, this, [this](const QModelIndex& idx) {
             const QString path = idx.data(PropertyPathRole).toString();
@@ -424,14 +428,14 @@ namespace rpe
             {
                 _collapsedByType[_boundTypeName].insert(path);
             }
+            if (!_bulkExpanding && _filtering && !_openBeforeFilter.isEmpty())
+            {
+                _openBeforeFilter.insert(path, false);
+            }
         });
     }
 
-    // Bulk expansion calls (expandAll / expandToDepth / collapseAll) do not
-    // reliably emit the per-row expanded/collapsed signals (it varies across Qt 5
-    // releases), so after any of them the model's expansion set is rebuilt by
-    // walking the view.
-    void PropertyEditor::_pushExpansionState()
+    void PropertyEditor::_forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn) const
     {
         QList<QModelIndex> stack;
         for (int r = _proxy->rowCount({}) - 1; r >= 0; --r)
@@ -446,7 +450,7 @@ namespace rpe
             {
                 continue;
             }
-            _model->setPathExpanded(idx.data(PropertyPathRole).toString(), _view->isExpanded(idx));
+            fn(idx, idx.data(PropertyPathRole).toString());
             for (int r = rows - 1; r >= 0; --r)
             {
                 stack.append(_proxy->index(r, 0, idx));
@@ -454,11 +458,24 @@ namespace rpe
         }
     }
 
+    // Bulk expansion calls (expandAll / expandToDepth / collapseAll) do not
+    // reliably emit the per-row expanded/collapsed signals (it varies across Qt 5
+    // releases), so after any of them the model's expansion set is rebuilt by
+    // walking the view.
+    void PropertyEditor::_pushExpansionState()
+    {
+        _forEachParentRow([this](const QModelIndex& idx, const QString& path) {
+            _model->setPathExpanded(path, _view->isExpanded(idx));
+        });
+    }
+
     // ── data / schema ────────────────────────────────────────────────────────────
 
     void PropertyEditor::bindType(rttr::type type)
     {
         _boundTypeName = type.is_valid() ? QString::fromStdString(type.get_name().to_string()) : QString();
+        _openBeforeFilter.clear(); // of the rows that go now
+        _openByDefault = false;
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
         _model->bindType(type);
         _view->expandToDepth(0);
@@ -470,6 +487,8 @@ namespace rpe
     void PropertyEditor::bindGroups(const QVector<PropertyModel::Group>& groups)
     {
         _boundTypeName.clear(); // no per-type expansion memory for a mixed view
+        _openBeforeFilter.clear();
+        _openByDefault = false;
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
         _model->bindGroups(groups);
         _view->expandAll();
@@ -690,10 +709,7 @@ namespace rpe
                     {
                         out.append(label);
                     }
-                    else
-                    {
-                        stack.append(idx);
-                    }
+                    stack.append(idx); // (a named element's other fields included)
                 }
             }
             return out;
@@ -999,7 +1015,9 @@ namespace rpe
 
     void PropertyEditor::expandAllExceptCollapsed()
     {
-        const QSet<QString> keep = _collapsedByType.value(_boundTypeName);
+        _openByDefault = true;
+        // While filtering, a row left collapsed would hide the matches inside it.
+        const QSet<QString> keep = _filtering ? QSet<QString>() : _collapsedByType.value(_boundTypeName);
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
         _view->expandAll();
         if (!keep.isEmpty())
@@ -1036,15 +1054,37 @@ namespace rpe
     void PropertyEditor::_onFilterChanged(const QString& text)
     {
         const QScopedValueRollback<bool> bulk(_bulkExpanding, true);
+        const bool filtering = !text.trimmed().isEmpty();
+        if (filtering && !_filtering)
+        {
+            // Everything is opened while filtering: note how the rows are now.
+            _openBeforeFilter.clear();
+            _forEachParentRow([this](const QModelIndex& idx, const QString& path) {
+                _openBeforeFilter.insert(path, _view->isExpanded(idx));
+            });
+        }
+        _filtering = filtering;
         static_cast<PropertyFilterProxy*>(_proxy)->setFilterText(text);
         _view->viewport()->update(); // the name column highlights the new text
-        if (text.isEmpty())
+        if (filtering)
         {
-            _view->expandToDepth(0);
+            _view->expandAll();
+        }
+        else if (!_openBeforeFilter.isEmpty())
+        {
+            const QHash<QString, bool> open = _openBeforeFilter;
+            _openBeforeFilter.clear();
+            _forEachParentRow([this, &open](const QModelIndex& idx, const QString& path) {
+                _view->setExpanded(idx, open.value(path, _openByDefault || !idx.parent().isValid()));
+            });
+        }
+        else if (_openByDefault)
+        {
+            expandAllExceptCollapsed(); // bound while filtering: nothing noted to go back to
         }
         else
         {
-            _view->expandAll();
+            _view->expandToDepth(0);
         }
         _pushExpansionState();
         emit filterTextChanged(text.trimmed());
@@ -1120,7 +1160,9 @@ namespace rpe
                     [this, pinPath] { emit copyPinLineRequested(pinPath); });
             menu.addSeparator();
         }
-        connect(menu.addAction(tr("Unfreeze all")), &QAction::triggered, this, &PropertyEditor::_onResetAll);
+        QAction* unfreeze = menu.addAction(tr("Unfreeze all"));
+        unfreeze->setEnabled(!isReadOnly() && _model->hasAnyLocalEdit()); // like the toolbar button
+        connect(unfreeze, &QAction::triggered, this, &PropertyEditor::_onResetAll);
         menu.exec(_view->viewport()->mapToGlobal(pos));
     }
 

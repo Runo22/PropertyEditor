@@ -35,6 +35,16 @@ namespace rpe
         // Allow a flecs::entity to travel through a queued connection into
         // selectEntity(flecs::entity). Idempotent — safe to call more than once.
         qRegisterMetaType<flecs::entity>("flecs::entity");
+        static const bool oneRttr = TypeBridge::sharesTypeRegistry();
+        static bool told = oneRttr;
+        if (!told)
+        {
+            told = true; // nothing below will work right: say why, once
+            rpe::log(LogLevel::Error, "rpe.browser",
+                     QStringLiteral("RTTR is linked statically: this module and rpe_core have separate type registries, "
+                                    "so values show as type names or stop updating. Build RTTR as a shared library "
+                                    "(RPE_RTTR_SHARED=ON)."));
+        }
         _setupUi();
         _liveTimer = new QTimer(this);
         _liveTimer->setInterval(20); // 50 Hz default

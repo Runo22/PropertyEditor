@@ -22,6 +22,7 @@ below explain each case. When in doubt, run
 | Component not listed, or missing from the Add menu | not bridged; plugin links its own `rpe_core`; namespace hidden (`settings`); entity already has it | `checkComponents` → `unbridged-rttr-type`; [Add-menu checklist](ecs-browser.md#my-component-isnt-in-the-add-menu) |
 | Values look **shifted** / wrong fields for a component | the component is bound to the **wrong type** (same short name, different namespace) | `checkComponents` → `size-mismatch`, `same-type-twice`, `ambiguous-name` |
 | Component listed but shows **no fields** | its bridged type has no RTTR properties (registration in a translation unit the linker dropped, or under another type) | `checkTypeRegistry` → `no-properties` |
+| Values show as **type names** (`double`), or pinned values freeze after the first one | RTTR linked statically: the exe and `rpe_core.dll` have separate type registries | `checkTypeRegistry` → `rttr-split`; [One `rpe_core`, one flecs, one RTTR](#one-rpe_core-one-flecs-one-rttr) |
 | `Min`/`Max`/`Label`… ignored on a plugin's type | raw string keys, or a plugin built against old headers | [Hints from plugins](#hints-from-plugins) |
 | Add-entity picker is flat (no groups) | group tag not found (dotted name), on instances instead of prefabs, or used as a pair | `checkPrefabGroups` |
 | Entity list **empty** with a required component | the name doesn't resolve — a scoped name only matches its scope | `checkRequiredComponent` |
@@ -93,7 +94,7 @@ address, and each module has its own copy of a literal — so string keys from a
 plugin are invisible to rpe. See
 [editor-hints](editor-hints.md#why-the-constants-and-never-strings).
 
-### One `rpe_core`, one flecs
+### One `rpe_core`, one flecs, one RTTR
 
 - `rpe_core` must be **shared** and linked by host and plugins alike: the
   TypeBridge registry lives there. A static copy per module splits it.
@@ -101,6 +102,13 @@ plugin are invisible to rpe. See
   build fetches a pinned flecs; if your application uses another, build rpe
   against yours (see [getting-started](getting-started.md#use-your-flecs)).
   `checkFlecsBuild()` reports a mismatch as an Error.
+- **RTTR must be a shared library too** (`RPE_RTTR_SHARED=ON`, the default). Linked
+  statically, every DLL and the executable get their own type registry on
+  Windows: `rttr::type::get<double>()` in the executable isn't the `double`
+  rpe_core knows. Linux merges the copies, so there it goes unnoticed; to see it
+  on Linux, link with `-Wl,--exclude-libs,ALL -Wl,-Bsymbolic` and compile with
+  `-fno-gnu-unique`. `checkTypeRegistry()` reports it (`rttr-split`), and the
+  browser logs it once.
 
 ### Mixed builds
 

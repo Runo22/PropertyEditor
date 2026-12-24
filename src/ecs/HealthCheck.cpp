@@ -188,6 +188,16 @@ namespace rpe
     HealthReport checkTypeRegistry()
     {
         HealthReport r;
+        if (!TypeBridge::sharesTypeRegistry())
+        {
+            r.issues.append(issue(Sev::Error, "rttr-split", QStringLiteral("rttr"),
+                                  QStringLiteral("rpe_core and the module that links rpe_gui each have their own copy of "
+                                                 "RTTR: a type registered in one is unknown to the other, and values "
+                                                 "show as type names (\"double\") or stop updating."),
+                                  QStringLiteral("Link RTTR as a shared library everywhere: rpe's own build does with "
+                                                 "RPE_RTTR_SHARED=ON (the default); an RTTR target of your own must be "
+                                                 "the shared RTTR::Core (BUILD_RTTR_DYNAMIC=ON).")));
+        }
         std::map<std::string, QStringList> byName; // ordered → stable report
         for (const rttr::type& t : TypeBridge::registeredTypes())
         {

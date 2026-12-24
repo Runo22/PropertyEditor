@@ -665,6 +665,30 @@ static void testPinListHidden()
     rpe::setLogHandler({});
 }
 
+// ── Two plugins' scopes, ended in the order they began ───────────────────────────
+static void testScopesOutOfOrder()
+{
+    printf("\n-- scopes ended out of order --\n");
+    using rpe::ScopedLogHandler;
+    std::vector<std::string> seen;
+    const auto to = [&seen](const char* who) {
+        return [&seen, who](LogLevel, const char*, const QString&) { seen.emplace_back(who); };
+    };
+    rpe::setLogHandler(to("host"));
+    auto a = std::make_unique<ScopedLogHandler>(to("A"));
+    auto b = std::make_unique<ScopedLogHandler>(to("B"));
+    auto c = std::make_unique<ScopedLogHandler>(to("C"));
+    a.reset(); // plugin A unloads: its code is gone from here on
+    rpe::log(LogLevel::Info, "t", "1");
+    c.reset();
+    rpe::log(LogLevel::Info, "t", "2");
+    b.reset();
+    rpe::log(LogLevel::Info, "t", "3");
+    check("the last one's end brings back the host's handler, never A's",
+          seen == std::vector<std::string> { "C", "B", "host" });
+    rpe::setLogHandler({});
+}
+
 // ── 6. Settings that can't be saved ──────────────────────────────────────────────
 static void testSettings()
 {
@@ -698,6 +722,7 @@ int main(int argc, char** argv)
     testPinList();
     testPinListHidden();
     testSettings();
+    testScopesOutOfOrder();
     rpe::setLogHandler({});
     qInstallMessageHandler(nullptr);
     printf(g_fails ? "\n%d FAILED\n" : "\nALL PASS\n", g_fails);

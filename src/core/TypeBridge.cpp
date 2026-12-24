@@ -712,6 +712,11 @@ namespace rpe
         return r.map.find(id) != r.map.end();
     }
 
+    bool TypeBridge::sharesTypeRegistry(rttr::type callersDouble)
+    {
+        return callersDouble == rttr::type::get<double>();
+    }
+
     std::vector<rttr::type> TypeBridge::registeredTypes()
     {
         std::vector<rttr::type> out;

@@ -9,11 +9,16 @@ option(RPE_USE_SYSTEM_DEPS "Resolve rttr/flecs via find_package instead of Fetch
 # (host owns the world, plugin inspects it). Default to shared; set OFF only for
 # a single-binary build.
 option(RPE_FLECS_SHARED    "Build/link flecs as a shared library (DLL)" ON)
+# The same goes for RTTR: linked statically, every DLL and the executable get a
+# type registry of their own on Windows — a type registered in one isn't known to
+# rpe_core, and rttr::type::get<double>() in the executable isn't the library's
+# "double" (values show as type names). OFF only for a single-binary build.
+option(RPE_RTTR_SHARED     "Build the fetched RTTR as a shared library (DLL)" ON)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-# Static RTTR/flecs are linked into the SHARED rpe_core, so everything must be PIC.
+# A static RTTR/flecs would be linked into the SHARED rpe_core: everything is PIC.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -32,7 +37,7 @@ set(CMAKE_AUTORCC ON)
 include(FetchContent)
 
 # RTTR (reflection). NOTE: the static target RTTR::Core_Lib only exists when
-# BUILD_STATIC is ON — this was the bug that prevented the original build.
+# BUILD_STATIC is ON, the shared one (RTTR::Core) when BUILD_RTTR_DYNAMIC is.
 if(NOT TARGET RTTR::Core_Lib AND NOT TARGET RTTR::Core)
     if(RPE_USE_SYSTEM_DEPS)
         find_package(rttr CONFIG REQUIRED)
@@ -41,8 +46,13 @@ if(NOT TARGET RTTR::Core_Lib AND NOT TARGET RTTR::Core)
             GIT_REPOSITORY https://github.com/rttrorg/rttr.git
             GIT_TAG        v0.9.6
             GIT_SHALLOW    TRUE)
-        set(BUILD_RTTR_DYNAMIC OFF CACHE BOOL "" FORCE)
-        set(BUILD_STATIC        ON CACHE BOOL "" FORCE)
+        if(RPE_RTTR_SHARED)
+            set(BUILD_RTTR_DYNAMIC ON  CACHE BOOL "" FORCE)
+            set(BUILD_STATIC       OFF CACHE BOOL "" FORCE)
+        else()
+            set(BUILD_RTTR_DYNAMIC OFF CACHE BOOL "" FORCE)
+            set(BUILD_STATIC       ON  CACHE BOOL "" FORCE)
+        endif()
         set(BUILD_UNIT_TESTS   OFF CACHE BOOL "" FORCE)
         set(BUILD_EXAMPLES     OFF CACHE BOOL "" FORCE)
         set(BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
@@ -50,12 +60,26 @@ if(NOT TARGET RTTR::Core_Lib AND NOT TARGET RTTR::Core)
         set(BUILD_PACKAGE      OFF CACHE BOOL "" FORCE)
         set(BUILD_WITH_STATIC_RUNTIME_LIBS OFF CACHE BOOL "" FORCE)
         FetchContent_MakeAvailable(rttr)
+        if(WIN32 AND TARGET rttr_core)
+            # Windows looks for a DLL next to the executable: put it where
+            # rpe_core's goes, not into RTTR's own bin directory.
+            if(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+                set(_rpe_dll_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+            else()
+                set(_rpe_dll_dir "${CMAKE_CURRENT_BINARY_DIR}")
+            endif()
+            set_target_properties(rttr_core PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_rpe_dll_dir}")
+        endif()
     endif()
 endif()
 if(TARGET RTTR::Core_Lib)
     set(RPE_RTTR_TARGET RTTR::Core_Lib)
 else()
     set(RPE_RTTR_TARGET RTTR::Core)
+endif()
+if(WIN32 AND RPE_RTTR_TARGET STREQUAL "RTTR::Core_Lib")
+    message(STATUS "rpe: RTTR is linked statically - on Windows the executable and "
+                   "each DLL then have their own type registry (see docs/pitfalls.md)")
 endif()
 
 if(RPE_WITH_FLECS)

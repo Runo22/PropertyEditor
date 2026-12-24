@@ -189,6 +189,8 @@ namespace rpe
     private:
         void _setupUi();
         void _pushExpansionState();
+        // Every shown row that has children, with its property path.
+        void _forEachParentRow(const std::function<void(const QModelIndex&, const QString&)>& fn) const;
         // Rows the user collapsed by hand, per bound type name (see
         // expandAllExceptCollapsed).
         QHash<QString, QSet<QString>> _collapsedByType;
@@ -197,6 +199,11 @@ namespace rpe
         // filtering). QTreeView emits a per-row signal even for those, and they
         // must not be mistaken for the user's own choices.
         bool _bulkExpanding = false;
+        // Filtering opens every row; clearing the filter puts each one back as it was
+        // (path → open), or as the bind left it for a row that wasn't there then.
+        QHash<QString, bool> _openBeforeFilter;
+        bool _filtering = false;
+        bool _openByDefault = false; // expandAllExceptCollapsed, not just the top level
         // Enable the Reset control only while the current component has a frozen value.
         void _updateResetEnabled();
         // Drag-to-scrub (see setDragToScrubEnabled).

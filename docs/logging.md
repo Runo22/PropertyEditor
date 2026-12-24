@@ -90,6 +90,8 @@ runtime thread creates the mirror, so the mirror's first messages reach it.
 | | Trace | `pins.txt:9: <line> shows nothing (no entity has it now)` for a line that became unmatched |
 | `rpe.mirror` | Warning | a required component not found / ambiguous; a prefab group tag not found / on no prefab; a pair that couldn't be added. Each once per name, not per frame. Also once when the pin list matches more than 2000 fields (the lines after that show nothing) |
 | `rpe.browser` | Warning | a pair the browser couldn't add |
+| | Error | RTTR is linked statically, so the application and `rpe_core` have separate type registries — once, when the first browser is made |
+| `rpe.bridge` | Warning | a component is larger than the type its name leads to, so it isn't bound to it (it would show wrong values). Once per component |
 | `rpe.settings` | Warning | `PinnedPropertiesWidget could not save its settings to …`, once per widget |
 
 **Why a line that shows nothing is only Trace:** at startup, before the

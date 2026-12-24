@@ -1858,6 +1858,14 @@ namespace rpe
             rttr::variant val = bridge::getValueByPath(inst, _splitPaths[static_cast<size_t>(i)]);
             if (!val.is_valid())
             {
+                // It was there: say so once, or the grid would go on showing the last
+                // value as if it were current (direct mode blanks such a row).
+                if (_lastValueStr.remove(p) > 0)
+                {
+                    ValueUpdate gone { p, rttr::variant(), entity, component, {} };
+                    gone.missing = true;
+                    updates.push_back(std::move(gone));
+                }
                 continue;
             }
             const QString s = TypeRenderer::toDisplayString(val);

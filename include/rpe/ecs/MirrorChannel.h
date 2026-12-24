@@ -63,6 +63,9 @@ namespace rpe
             // path (see rpe/core/NamedElement.h): read on the simulation thread — a
             // string_view / const char* name in `value` points into its memory.
             QHash<QString, QStringList> names;
+            // The path can't be read any more: a pointer on the way became null, a map
+            // key went. Sent once, `value` invalid; a value follows when it's back.
+            bool missing = false;
         };
 
         // A value edit, addressed to the entity + component it was MADE on. The target

@@ -5,7 +5,11 @@
 #include <rpe/core/EditorHints.h>
 #include <rpe/core/PropertySearch.h>
 #include <rpe/core/RttrBridge.h>
+#include <rpe/core/TypeBridge.h>
+#include <rpe/ecs/EcsMirror.h>
+#include <rpe/ecs/EntityComponentBrowser.h>
 #include <rpe/gui/EditorWidgets.h>
+#include <rpe/gui/PropertyEditor.h>
 #include <rpe/gui/PropertyModel.h>
 #include <rpe/gui/VariantEditorFactory.h>
 
@@ -15,11 +19,16 @@
 #include <QApplication>
 #include <QMouseEvent>
 #include <QLineEdit>
+#include <QSortFilterProxyModel>
 #include <QSpinBox>
 #include <QStandardItemModel>
+#include <QThread>
+#include <QTimer>
+#include <QTreeView>
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -51,6 +60,23 @@ struct Numbers
     float f = 7.f;
 };
 
+struct Wheel
+{
+    double load = 1.5;
+};
+struct Slot // a named element with a field of its own besides the value
+{
+    std::string name;
+    int count = 0;
+    double weight = 0;
+};
+struct Cart
+{
+    std::shared_ptr<Wheel> spare = std::make_shared<Wheel>();
+    std::map<std::string, int> stock { { "apple", 3 }, { "pear", 4 } };
+    std::vector<Slot> bins { { "left", 1, 2.5 }, { "right", 2, 3.5 } };
+};
+
 struct ListNode // contains itself, through a raw and a smart pointer
 {
     int value = 1;
@@ -77,6 +103,9 @@ struct Bag
 
 RTTR_REGISTRATION
 {
+    rttr::registration::class_<Wheel>("Wheel").property("load", &Wheel::load);
+    rttr::registration::class_<Slot>("Slot").property("name", &Slot::name).property("count", &Slot::count).property("weight", &Slot::weight);
+    rttr::registration::class_<Cart>("Cart").property("spare", &Cart::spare).property("stock", &Cart::stock).property("bins", &Cart::bins);
     using namespace rttr;
     registration::class_<Numbers>("Numbers")
         .property("u8", &Numbers::u8)
@@ -296,6 +325,96 @@ static void testWideLineEdit()
     check("int64 min is fine", typed(rttr::type::get<int64_t>(), "-9223372036854775808").to_int64() == std::numeric_limits<int64_t>::min());
 }
 
+// A grid row's text by property path, "?" if there is no such row.
+static QString shown(rpe::EntityComponentBrowser& b, const QString& path)
+{
+    auto* model = b.propertyEditor()->model();
+    const QModelIndex i = model->indexForPath(path);
+    return i.isValid() ? i.siblingAtColumn(1).data().toString() : QStringLiteral("?");
+}
+
+static void testMirrorValues()
+{
+    rpe::TypeBridge::registerType<Cart>();
+    rpe::TypeBridge::setNamedElement<Slot>("name", "count");
+    flecs::world world;
+    auto e = world.entity("Cart").set<Cart>({});
+    rpe::EcsMirror mirror;
+    mirror.attach(&world, rpe::EcsMirror::PumpMode::Manual);
+    rpe::EntityComponentBrowser browser;
+    browser.setMirror(&mirror);
+    browser.resize(700, 600);
+    browser.show();
+    const auto waitFor = [&](const std::function<bool()>& done) {
+        for (int i = 0; i < 300 && !done(); ++i)
+        {
+            mirror.pump();
+            QApplication::processEvents();
+            QThread::msleep(5);
+        }
+        return done();
+    };
+    auto* view = browser.propertyEditor()->findChild<QTreeView*>();
+    check("the mirrored pointee is shown", waitFor([&] {
+              view->expandAll();
+              return shown(browser, "spare.load") == "1.5" && shown(browser, "stock.[pear]") == "4";
+          }));
+
+    auto kept = e.get<Cart>().spare;
+    e.get_mut<Cart>().spare.reset();
+    check("the pointer went null: its field goes blank, not stale",
+          waitFor([&] { return shown(browser, "spare.load").isEmpty(); }));
+    kept->load = 1.5; // the same value as before
+    e.get_mut<Cart>().spare = kept;
+    check("... and shows again when it's back", waitFor([&] { return shown(browser, "spare.load") == "1.5"; }));
+
+    // While filtering, a named element's own fields are still followed.
+    browser.propertyEditor()->setFilterText("weight");
+    check("a field inside a named element is mirrored while filtering",
+          waitFor([&] { return shown(browser, "bins.[1].weight") == "3.5"; }));
+    bool settled = false; // the browser has told the mirror which rows it shows now
+    QTimer::singleShot(400, [&] { settled = true; });
+    waitFor([&] { return settled; });
+    e.get_mut<Cart>().bins[1].weight = 9.25;
+    check("... and keeps up with the simulation", waitFor([&] { return shown(browser, "bins.[1].weight") == "9.25"; }));
+    mirror.detach();
+}
+
+// Filtering opens every row; clearing the filter puts each back as it was.
+static void testFilterKeepsExpansion()
+{
+    rpe::TypeBridge::setNamedElement<Slot>("name", "count");
+    Cart cart;
+    rpe::PropertyEditor ed;
+    ed.editObject(cart);
+    ed.resize(400, 400);
+    ed.show();
+    auto* view = ed.view();
+    const auto row = [&](const char* path) {
+        return static_cast<QSortFilterProxyModel*>(view->model())->mapFromSource(ed.model()->indexForPath(path));
+    };
+    view->collapse(row("spare"));
+    view->expand(row("bins.[1]"));
+    ed.setFilterText("weight");
+    check("filtering opens the rows with a match", view->isExpanded(row("bins.[0]")));
+    ed.setFilterText("load");
+    check("... a closed one too", view->isExpanded(row("spare")));
+    ed.setFilterText(QString());
+    check("filter cleared: a row closed before is closed again", !view->isExpanded(row("spare")));
+    check("... one opened before is still open", view->isExpanded(row("bins")) && view->isExpanded(row("bins.[1]")));
+    check("... one the filter opened is closed", !view->isExpanded(row("bins.[0]")));
+
+    ed.setFilterText("weight");
+    view->collapse(row("bins.[1]")); // the user's own click, while filtering
+    ed.setFilterText(QString());
+    check("closed by hand while filtering: stays closed", !view->isExpanded(row("bins.[1]")));
+
+    ed.setFilterText("load");
+    ed.editObject(cart); // bound anew under the filter: nothing noted for these rows
+    ed.setFilterText(QString());
+    check("bound while filtering: the top level is open afterwards", view->isExpanded(row("bins")) && view->isExpanded(row("spare")));
+}
+
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
@@ -305,6 +424,8 @@ int main(int argc, char** argv)
     testRecursiveTypes();
     testPaths();
     testWideLineEdit();
+    testMirrorValues();
+    testFilterKeepsExpansion();
     std::printf(g_fails == 0 ? "ALL PASS\n" : "%d FAILED\n", g_fails);
     return g_fails == 0 ? 0 : 1;
 }

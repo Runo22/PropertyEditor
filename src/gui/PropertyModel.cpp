@@ -292,18 +292,20 @@ namespace rpe
         {
             return;
         }
-        std::function<void(PropertyNode*)> clear = [&](PropertyNode* n) {
-            if (!n->hasLocalEdit())
-            {
-                n->setLiveValue(rttr::variant());
-            }
-            for (PropertyNode* c : n->children())
-            {
-                clear(c);
-            }
-        };
-        clear(node);
+        _clearNode(node);
         _emitDirtyRanges(_root.get());
+    }
+
+    void PropertyModel::_clearNode(PropertyNode* node)
+    {
+        if (!node->hasLocalEdit())
+        {
+            node->setLiveValue(rttr::variant());
+        }
+        for (PropertyNode* c : node->children())
+        {
+            _clearNode(c);
+        }
     }
 
     QModelIndex PropertyModel::groupIndex(const QString& key) const
@@ -1000,6 +1002,11 @@ namespace rpe
                 {
                     node->setLiveValueQuiet(TypeRenderer::unwrap(it.value()));
                 }
+                continue;
+            }
+            if (!it.value().is_valid())
+            {
+                _clearNode(node); // it can't be read any more: blank, fields included
                 continue;
             }
             // Route mirror injections through the same dispatch refresh() uses, so an

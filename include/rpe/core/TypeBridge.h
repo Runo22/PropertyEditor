@@ -403,6 +403,12 @@ namespace rpe
         {
             return has(t);
         }
+        // Whether the calling module and rpe_core use one and the same RTTR. False
+        // when RTTR is linked statically into both (on Windows each DLL and the
+        // executable then has a registry of its own): the caller's types aren't the
+        // library's — not even double, so values show as type names. Call it without
+        // arguments: the default is evaluated in the CALLING module.
+        static bool sharesTypeRegistry(rttr::type callersDouble = rttr::type::get<double>());
         static std::vector<rttr::type> registeredTypes();
     };
 

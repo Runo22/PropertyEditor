@@ -228,6 +228,7 @@ namespace rpe
         void _buildTree(PropertyNode* parent, rttr::type type, const QString& prefix);
         static bool _nestsTooDeep(const PropertyNode* parent, rttr::type type);
         void _refreshNode(PropertyNode* node, const rttr::variant& val);
+        void _clearNode(PropertyNode* node); // no value: it and everything under it
         void _refreshSequential(PropertyNode* node, const rttr::variant& val);
         void _rebuildArrayChildren(PropertyNode* node, const rttr::variant& arrayVal);
         void _refreshAssociative(PropertyNode* node, const rttr::variant& val);

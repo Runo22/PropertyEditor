@@ -77,6 +77,8 @@ namespace rpe
     //   "no-properties"        Info     a bridged type with no RTTR properties: it
     //                                   lists and can be added/removed, but shows no
     //                                   fields (intended for marker components)
+    //   "rttr-split"           Error    rpe_core and the module linking rpe_gui have
+    //                                   separate copies of RTTR (linked statically)
     HealthReport checkTypeRegistry();
 
     // The flecs build actually running vs the headers rpe was compiled against:

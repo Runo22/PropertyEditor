@@ -2,9 +2,11 @@
 
 #include <QMessageLogger>
 
+#include <algorithm>
 #include <cstdarg>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace rpe
 {
@@ -28,6 +30,15 @@ namespace rpe
             static std::shared_ptr<const LogHandler>* h = new std::shared_ptr<const LogHandler>;
             return *h;
         }
+        // What each living ScopedLogHandler will put back. Two plugins' scopes need
+        // not end in reverse order: when the earlier one ends first, the later one
+        // must not bring its handler back — that plugin may be unloaded by then.
+        using Previous = std::shared_ptr<std::shared_ptr<const LogHandler>>;
+        std::vector<Previous>& scopes()
+        {
+            static std::vector<Previous>* s = new std::vector<Previous>;
+            return *s;
+        }
         // Set while this thread is inside the host's handler: a message it logs
         // through rpe::log goes to Qt instead of calling the handler again.
         thread_local bool t_inHandler = false;
@@ -47,6 +58,7 @@ namespace rpe
         _mine = next.get();
         std::lock_guard<std::mutex> lock(handlerMutex());
         _previous = std::make_shared<std::shared_ptr<const LogHandler>>(handlerSlot());
+        scopes().push_back(_previous);
         handlerSlot().swap(next);
     }
 
@@ -54,10 +66,30 @@ namespace rpe
     {
         std::shared_ptr<const LogHandler> old;
         std::lock_guard<std::mutex> lock(handlerMutex());
+        auto& all = scopes();
+        all.erase(std::remove(all.begin(), all.end(), _previous), all.end());
+        if (!_mine)
+        {
+            // An empty handler was set ("Qt's log for now"): nothing of ours is kept
+            // anywhere; put the previous one back if that's still so.
+            if (!handlerSlot())
+            {
+                handlerSlot() = *_previous;
+            }
+            return;
+        }
         if (handlerSlot().get() == _mine) // not replaced since: put the previous one back
         {
             old = handlerSlot();
             handlerSlot() = *_previous;
+        }
+        for (const Previous& p : all) // a scope begun after ours: skip ours when it ends
+        {
+            if (p->get() == _mine)
+            {
+                old = *p;
+                *p = *_previous;
+            }
         }
         // `old` (ours) is released here, while the module that made it is still loaded.
     }

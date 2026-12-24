@@ -269,6 +269,8 @@ int main(int argc, char** argv)
     printf("\n-- aggregate --\n");
     check("this process runs the flecs it was compiled against",
           rpe::checkFlecsBuild().byCheck(QStringLiteral("flecs-version-mismatch")).isEmpty());
+    check("the test and rpe_core share one RTTR", rpe::TypeBridge::sharesTypeRegistry()
+                                                      && rpe::checkTypeRegistry().byCheck(QStringLiteral("rttr-split")).isEmpty());
     const rpe::HealthReport all = rpe::checkHealth(w, { QStringLiteral("Stats"), { QStringLiteral("nope.tag") } });
     check("checkHealth gathers every check", all.hasErrors() && has(all, "required-ambiguous", "Stats")
                                                  && has(all, "group-tag-not-found", "nope.tag")

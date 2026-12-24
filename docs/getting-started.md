@@ -28,6 +28,7 @@ cmake --build build -j
 | `RPE_BUILD_DEMO` | `ON` | the demo app and the tests |
 | `RPE_USE_SYSTEM_DEPS` | `OFF` | resolve RTTR/flecs with `find_package` instead of fetching |
 | `RPE_FLECS_SHARED` | `ON` | build/link flecs as a shared library — keep it ON when a world crosses a DLL boundary |
+| `RPE_RTTR_SHARED` | `ON` | build the fetched RTTR as a shared library — keep it ON on Windows unless everything is one executable |
 
 Two library targets:
 
@@ -37,7 +38,9 @@ Two library targets:
 | `rpe::gui` (alias `rpe::rpe`) | STATIC | the widgets and the ECS browser — link it from the host |
 
 `rpe_core` is shared **on purpose**: the TypeBridge registry lives there as one
-process-wide instance, which a plugin architecture needs.
+process-wide instance, which a plugin architecture needs. RTTR's own type registry
+must be one instance too, so RTTR is a shared library as well: on Windows **ship
+`rttr_core.dll`** (`rttr_core_d.dll` in Debug) beside `rpe_core.dll` and flecs.
 
 > **MSVC:** rpe's targets compile with `/utf-8`. If you build its sources some
 > other way, keep that flag — the sources contain UTF-8 literals that otherwise
@@ -52,7 +55,9 @@ target_link_libraries(my_app PRIVATE rpe::gui)
 
 Dependencies resolve in this order: targets your build already defines
 (`RTTR::Core_Lib` / `RTTR::Core`, `flecs::flecs` / `flecs::flecs_static`) →
-`find_package` (with `RPE_USE_SYSTEM_DEPS=ON`) → FetchContent.
+`find_package` (with `RPE_USE_SYSTEM_DEPS=ON`) → FetchContent. If your build
+defines RTTR itself, make it the shared one (`BUILD_RTTR_DYNAMIC=ON`,
+`BUILD_STATIC=OFF`): `RTTR::Core_Lib`, the static one, is used when it exists.
 
 One include pulls in everything: `#include <rpe/rpe.h>`. The widgets are plain
 `QWidget`s — put them in a dock, a side panel, a tab or a window.

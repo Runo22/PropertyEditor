@@ -102,6 +102,7 @@ What `checkComponents` deliberately does **not** report:
 | id | Severity | When | Fix |
 |---|---|---|---|
 | `duplicate-rttr-name` | Warning | two bridged types are registered with RTTR under the **same name** — a name can't tell them apart | register each under its full namespaced name, or give each component an alias |
+| `rttr-split` | **Error** | `rpe_core` and the module that links `rpe_gui` each have their own copy of RTTR (linked statically) — values show as type names or stop updating | `RPE_RTTR_SHARED=ON` (the default), or make your own RTTR target the shared `RTTR::Core` |
 | `no-properties` | Info | a bridged type with no RTTR properties: lists and can be added/removed, but shows no fields | intended for markers; otherwise register its properties |
 
 ### From `checkRequiredComponent`
