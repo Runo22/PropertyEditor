@@ -60,8 +60,13 @@ matches:
 2. **Exact RTTR name**, separator-insensitive (`game.Transform` ↔ `game::Transform`).
 3. **Scope suffix** — the path is a scope-aligned tail of a longer RTTR name
    (`game.Transform` ↔ `app::game::Transform`).
-4. **Short name** — the leaf alone. *Ambiguous* if two bridged types share it; the
-   shortest, then alphabetically first, wins — deterministic, but possibly wrong.
+4. **Short name** — the leaf alone, of an RTTR name or else of an alias.
+   *Ambiguous* if two bridged types share it; the shortest, then alphabetically
+   first, wins — deterministic, but possibly wrong.
+
+A type **larger than the component** is never bound, whatever rung found it:
+reading it would leave the component's memory. The component then doesn't show,
+and one warning (`rpe.bridge`) names both.
 
 `rpe::TypeBridge::explainResolve("game.Transform")` shows which rung decided and
 which types competed; [`checkComponents`](health-checks.md) flags every binding
@@ -128,6 +133,8 @@ nothing (and returns an invalid entity).
   [editor-hints](editor-hints.md#why-the-constants-and-never-strings)).
 - **Lock a plugin's types from the host** without touching the plugin:
   `rpe::TypeBridge::setReadOnly("plugin::Type")` — by name, even before it loads.
+- **One RTTR as well**: a shared library, like the other two
+  ([pitfalls](pitfalls.md#one-rpe_core-one-flecs-one-rttr)).
 
 ## Move-only types
 
@@ -185,6 +192,7 @@ When a type doesn't show the way you expect, run
 
 1. Is it RTTR-registered (for fields) **and** bridged (for the ECS browser)?
 2. Does its flecs name resolve to the right type? `explainResolve(path)`.
-3. Does the plugin link the same `rpe_core` and the same flecs?
+3. Does the plugin link the same `rpe_core`, the same flecs and the same
+   (shared) RTTR?
 4. Is its top-level namespace hidden from the Add menu
    (`Settings::hiddenAddNamespaces`, default `settings`)?

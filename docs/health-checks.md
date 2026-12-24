@@ -77,7 +77,7 @@ with a `fix:` line; `"No issues."` when there is nothing at or above `minimum`.
 
 | id | Severity | When | Fix |
 |---|---|---|---|
-| `size-mismatch` | **Error** | the component binds an RTTR type of a **different size** — its values would be read and written through the wrong layout ("values look shifted") | bind the right type: `registerType<T>("flecs::path")` / `bindComponent<T>(world)` |
+| `size-mismatch` | **Error** | the component binds an RTTR type of a **different size** — its values would be read and written through the wrong layout ("values look shifted"). If the type is the **larger** one, the browser doesn't show the component at all | bind the right type: `registerType<T>("flecs::path")` / `bindComponent<T>(world)` |
 | `same-type-twice` | Warning | two components bind the **same** RTTR type — at most one of them really is it | bind each to its own type, as above |
 | `ambiguous-name` | Warning | the name matched several bridged types; one was picked by a tie-break | make it exact, as above |
 | `short-name-only` | Info | bound only through its leaf name — works today, breaks when another type shares the leaf | make it exact, as above |

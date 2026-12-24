@@ -13,6 +13,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QThread>
 #include <QTreeView>
@@ -131,6 +132,27 @@ int main(int argc, char* argv[])
     check("Bot/Stats binds ai::Stats schema (aggression)",
           botLeaves.contains(QStringLiteral("aggression")) && !botLeaves.contains(QStringLiteral("hp")));
     check("Bot/Stats value aggression == 9.5", value(QStringLiteral("aggression")).contains(QStringLiteral("9.5")));
+
+    // The filters: a component by its namespace, an entity by its id.
+    const auto shownRows = [](QListWidget* l) {
+        QStringList out;
+        for (int i = 0; i < l->count(); ++i)
+            if (!l->item(i)->isHidden())
+                out << l->item(i)->text();
+        return out;
+    };
+    auto* compFilter = browser.findChild<rpe::ComponentListWidget*>()->findChild<QLineEdit*>();
+    compFilter->setText(QStringLiteral("ai::st"));
+    check("component filter finds a namespace, \"::\" for \".\"", shownRows(cl) == QStringList { QStringLiteral("Stats") });
+    compFilter->setText(QStringLiteral("game"));
+    check("... and hides what isn't in it", shownRows(cl).isEmpty());
+    compFilter->clear();
+    auto* entities = browser.findChild<rpe::EntityListWidget*>();
+    auto* entityFilter = entities->findChild<QLineEdit*>();
+    entityFilter->setText(QStringLiteral("#%1").arg(static_cast<qulonglong>(world.lookup("Hero").id())));
+    check("entity filter finds a named entity by #id",
+          shownRows(entities->findChild<QListWidget*>()) == QStringList { QStringLiteral("Hero") });
+    entityFilter->clear();
 
     mirror.detach();
     printf(g_fails ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", g_fails);

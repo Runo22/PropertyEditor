@@ -128,7 +128,15 @@ namespace rpe
         {
             return v;
         }
-        return v.extract_wrapped_value();
+        // An array's element comes as a reference_wrapper: for one that is itself a
+        // smart pointer, that's two wrappers (isNullPointer must see the pointer).
+        rttr::variant inner = v.extract_wrapped_value();
+        while (inner.is_valid() && inner.get_type().is_wrapper() && !OptionalBridge::isOptional(inner.get_type()))
+        {
+            rttr::variant next = inner.extract_wrapped_value();
+            inner = std::move(next);
+        }
+        return inner;
     }
 
     // RTTR has no public null test that works without the pointee type (can_convert

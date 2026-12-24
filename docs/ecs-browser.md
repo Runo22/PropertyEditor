@@ -43,6 +43,9 @@ rpe::EntityComponentBrowser browser;      // GUI thread
 browser.setMirror(&mirror);               // safe to call from the sim thread too
 ```
 
+`setMirror(nullptr)`, another mirror or `setWorld()` clears the panels and stops
+the old mirror's work for this browser; so does deleting the browser.
+
 The GUI never touches the world; data flows through a thread-safe channel.
 See [threading-mirror.md](threading-mirror.md) for the producer side.
 
@@ -105,9 +108,14 @@ that took its place — the preference is for arriving at an entity, not for tha
 `entitySelected(flecs::entity)` additionally fires in **direct mode only**
 (mirror mode has no world handle on the GUI thread).
 
-All three panels have a **filter box**: the entity and component lists narrow by
-typed text, and the property grid's filter matches a row's value too (see
-[getting-started](getting-started.md#trimmings)).
+All three panels have a **filter box**:
+
+- **entities**: by name; `#502` finds an entity by its id (also a named one);
+- **components**: by name or namespace (`hud` finds `plugins.output.hud.Speed`,
+  shown as `Speed`), with `.` or `::`;
+- **properties**: by name or value (see
+  [getting-started](getting-started.md#trimmings)). Clearing it puts every row
+  back as it was: open rows open, closed ones closed.
 
 ## Keyboard
 
@@ -267,7 +275,9 @@ rescan it asked for on opening arrives.
 With `allowComponentEditing = true` the component panel gains a **"+ Add"**
 button (popup grouped by namespace, filter box with [arrow/Enter
 navigation](#keyboard)) and a per-row trash glyph with a two-step confirm.
-Structural changes are applied on the simulation thread in mirror mode. Direct
+The row's own component is removed — by its full path, also when another one has
+the same short name. Structural changes are applied on the simulation thread in
+mirror mode. Direct
 mode builds the same catalog from the world (under the access guard) when the
 picker opens.
 

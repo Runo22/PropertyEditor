@@ -123,6 +123,9 @@ path is refused on the sim thread too.
   thread-safe.
 - The GUI holds the mirror's **channel** via `shared_ptr` — destroying the
   `EcsMirror` on the sim thread first is safe; polls simply return nothing.
+- If you read `channel()->pollValues()` yourself: an update with `missing` set
+  has an invalid `value` — the path can't be read any more (a pointer on the way
+  became null, a map key went). The browser blanks that row.
 - Your own `set`/`get_mut` calls in systems cost the mirror **nothing**: it
   registers no observers/hooks. Only *watched* leaves are ever read.
 - Plugin worlds: build `rpe_core` SHARED so host and plugins share one

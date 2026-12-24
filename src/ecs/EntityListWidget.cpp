@@ -693,10 +693,13 @@ namespace rpe
             _applyEntries(_sourceEntries);
             return;
         }
+        const bool byId = filter.startsWith(QLatin1Char('#'));
         QVector<QPair<qulonglong, QString>> filtered;
         for (const auto& e : _sourceEntries)
         {
-            if (e.second.toLower().contains(filter))
+            // "#502": the id, as the pinned properties show it beside a name.
+            if (e.second.toLower().contains(filter)
+                || (byId && QStringLiteral("#%1").arg(e.first).startsWith(filter)))
             {
                 filtered.append(e);
             }

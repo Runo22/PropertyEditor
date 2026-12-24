@@ -43,17 +43,17 @@ struct FlightData
     double mach = 0.0;
     int gear_lever = 1;
 };
-struct ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
+struct ExtU_ModelA_Variant_B_V_1_12_Unit_1_T
 {
     double dFlaperonR_deg = 0.0;
     double dFlaperonL_deg = 0.0;
 };
-struct ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T
+struct ExtU_ModelA_Variant_B_V_1_13_Unit_1_T
 {
     double dFlaperonR_deg = 0.0;
     double dFlaperonL_deg = 0.0;
 };
-struct ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T
+struct ExtY_ModelA_Variant_B_V_1_12_Unit_1_T
 {
     double nz_g = 1.0;
 };
@@ -65,16 +65,16 @@ RTTR_REGISTRATION
         .property("altitude", &FlightData::altitude)
         .property("mach", &FlightData::mach)
         .property("gear_lever", &FlightData::gear_lever);
-    using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
-    rttr::registration::class_<U>("ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T")
+    using U = ExtU_ModelA_Variant_B_V_1_12_Unit_1_T;
+    rttr::registration::class_<U>("ExtU_ModelA_Variant_B_V_1_12_Unit_1_T")
         .property("dFlaperonR_deg", &U::dFlaperonR_deg)
         .property("dFlaperonL_deg", &U::dFlaperonL_deg);
-    using U2 = ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T;
-    rttr::registration::class_<U2>("ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T")
+    using U2 = ExtU_ModelA_Variant_B_V_1_13_Unit_1_T;
+    rttr::registration::class_<U2>("ExtU_ModelA_Variant_B_V_1_13_Unit_1_T")
         .property("dFlaperonR_deg", &U2::dFlaperonR_deg)
         .property("dFlaperonL_deg", &U2::dFlaperonL_deg);
-    using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
-    rttr::registration::class_<Y>("ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T").property("nz_g", &Y::nz_g);
+    using Y = ExtY_ModelA_Variant_B_V_1_12_Unit_1_T;
+    rttr::registration::class_<Y>("ExtY_ModelA_Variant_B_V_1_12_Unit_1_T").property("nz_g", &Y::nz_g);
 }
 
 int main(int argc, char** argv)
@@ -85,13 +85,13 @@ int main(int argc, char** argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
 
-    using U = ExtU_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
-    using U2 = ExtU_ModelA_B0_R_11_3_V_1_13_FCS_16_1_T;
-    using Y = ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T;
+    using U = ExtU_ModelA_Variant_B_V_1_12_Unit_1_T;
+    using U2 = ExtU_ModelA_Variant_B_V_1_13_Unit_1_T;
+    using Y = ExtY_ModelA_Variant_B_V_1_12_Unit_1_T;
     rpe::TypeBridge::registerTypes<FlightData, U, U2, Y>();
     flecs::world world;
-    auto jet1 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_1").set<FlightData>({ 312.47, 4520.0, 0.512, 1 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
-    auto jet2 = world.entity("Aircraft B0_R_11_3_V_1_12_FCS_16_2").set<FlightData>({ 298.10, 4610.5, 0.498, 2 }).set<U2>({ -1.95, -1.97 }).set<Y>({ 0.98 });
+    auto jet1 = world.entity("Aircraft ModelA_Variant_B_V_1_12_Unit_1").set<FlightData>({ 312.47, 4520.0, 0.512, 1 }).set<U>({ -2.31, -2.28 }).set<Y>({ 1.02 });
+    auto jet2 = world.entity("Aircraft ModelA_Variant_B_V_1_13_Unit_2").set<FlightData>({ 298.10, 4610.5, 0.498, 2 }).set<U2>({ -1.95, -1.97 }).set<Y>({ 0.98 });
 
     rpe::EcsMirror mirror;
     mirror.attach(&world);
@@ -121,7 +121,7 @@ int main(int argc, char** argv)
                    "FlightData.no_such_field\n");
     }
     w.setPinListFile(dir.path() + QStringLiteral("/pins.txt"));
-    w.pin(jet1.id(), "Aircraft B0_R_11_3_V_1_12_FCS_16_1", "ExtY_ModelA_B0_R_11_3_V_1_12_FCS_16_1_T", "nz_g");
+    w.pin(jet1.id(), "Aircraft ModelA_Variant_B_V_1_12_Unit_1", "ExtY_ModelA_Variant_B_V_1_12_Unit_1_T", "nz_g");
     const auto settle = [&] {
         for (int i = 0; i < 30; ++i)
         {

@@ -68,7 +68,9 @@ pin list file menu.
 Groups are the file's `[Title]`s, in file order. Lines before the first
 `[Title]` have no group and come first; session pins come last, in **Session**.
 Rows follow the **file order**; session pins the order they were made;
-entities are sorted by name then id. Collapsed groups stay collapsed.
+entities are sorted by name then id. Collapsed groups stay collapsed; while
+filtering, a group with a match opens, and closes again when the filter is
+cleared. The selected row stays selected when entities come and go.
 
 The Property column shows the line's display name, else the property's RTTR
 `Label` hint, else the field path. The tooltip has the full
@@ -76,7 +78,7 @@ The Property column shows the line's display name, else the property's RTTR
 pin"). Rows from the file carry a small teal diamond. A live value outside its
 min/max shows **red**, with the range in the tooltip.
 
-Long names are shortened **from the left** (`…_1_12_FCS_16_1_T`) so the
+Long names are shortened **from the left** (`…_V_1_12_Unit_1_T`) so the
 distinguishing tail stays visible. The property column is resizable; its share
 of the width is remembered (per view).
 

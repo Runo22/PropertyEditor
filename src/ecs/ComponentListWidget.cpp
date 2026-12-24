@@ -3,7 +3,7 @@
 #include "PickerKeys.h"
 #include "rpe/ecs/RowActions.h"
 #include "rpe/core/TypeRelease.h"
-#include "rpe/gui/PropertyDelegate.h" // paintItemReservingRight
+#include "rpe/gui/PropertyDelegate.h" // paintItemReservingRight, selectedTextColor
 #include "rpe/core/TypeBridge.h"
 #include "rpe/ecs/ComponentScan.h"
 
@@ -49,6 +49,22 @@ namespace rpe
         const QPixmap& removePixmap()
         {
             static const QPixmap pm(QStringLiteral(":/rpe/icons/remove.png"));
+            return pm;
+        }
+        // The trash in one colour, for a SELECTED row: its red is hard to see on the
+        // accent colour.
+        const QPixmap& removePixmap(const QColor& c)
+        {
+            static QPixmap pm;
+            static QRgb made = 0;
+            if (pm.isNull() || made != c.rgba())
+            {
+                pm = removePixmap();
+                QPainter p(&pm);
+                p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                p.fillRect(pm.rect(), c);
+                made = c.rgba();
+            }
             return pm;
         }
         const QPixmap& confirmPixmap()
@@ -277,12 +293,14 @@ namespace rpe
                                 30, opt.rect.height() - 6);
                     p->save();
                     p->setRenderHint(QPainter::Antialiasing, true);
-                    QColor bg = opt.palette.color(QPalette::Text);
+                    const QColor ink = (opt.state & QStyle::State_Selected) ? selectedTextColor(opt)
+                                                                            : opt.palette.color(QPalette::Text);
+                    QColor bg = ink;
                     bg.setAlpha(28);
                     p->setPen(Qt::NoPen);
                     p->setBrush(bg);
                     p->drawRoundedRect(badge, 4, 4);
-                    QColor fg = opt.palette.color(QPalette::Text);
+                    QColor fg = ink;
                     fg.setAlpha(170);
                     p->setPen(fg);
                     QFont bf = opt.font;
@@ -316,16 +334,18 @@ namespace rpe
                 else
                 {
                     const bool hover = opt.state & QStyle::State_MouseOver;
+                    const bool selected = opt.state & QStyle::State_Selected;
+                    const QColor ink = selected ? selectedTextColor(opt) : opt.palette.color(QPalette::Text);
                     if (hover)
                     {
-                        QColor bg = opt.palette.color(QPalette::Text);
+                        QColor bg = ink;
                         bg.setAlpha(32);
                         p->setPen(Qt::NoPen);
                         p->setBrush(bg);
                         p->drawRoundedRect(btn, 3, 3);
                     }
                     p->setOpacity(hover ? 1.0 : 0.7);
-                    p->drawPixmap(btn, removePixmap());
+                    p->drawPixmap(btn, selected ? removePixmap(ink) : removePixmap());
                 }
                 p->restore();
             }
@@ -1675,10 +1695,15 @@ namespace rpe
     void ComponentListWidget::_applyFilter()
     {
         const QString f = _filterEdit ? _filterEdit->text().trimmed() : QString();
+        // The full path too, as in the Add picker: a namespace ("hud") finds its
+        // components although the row shows only the last part. Either separator.
+        const auto dotted = [](QString s) { return s.replace(QStringLiteral("::"), QStringLiteral(".")); };
+        const QString path = dotted(f);
         for (int i = 0; i < _list->count(); ++i)
         {
             QListWidgetItem* it = _list->item(i);
-            it->setHidden(!f.isEmpty() && !it->text().contains(f, Qt::CaseInsensitive));
+            it->setHidden(!f.isEmpty() && !it->text().contains(f, Qt::CaseInsensitive)
+                          && !dotted(it->data(CompKeyRole).toString()).contains(path, Qt::CaseInsensitive));
         }
     }
 

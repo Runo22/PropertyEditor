@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-16 (`rpe::setLogHandler`, pin list review and big-list perf on branch `logger`; pin list format additions on `master`)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-24 (review of the whole repo on branch `claude/vigilant-knuth-x82dhh`: value safety, component identity, mirror handover, shared RTTR)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -8,6 +8,7 @@ session.
 | Branch | State |
 |---|---|
 | `master` | Default and integration branch (`main` no longer exists). Has everything below. |
+| `claude/vigilant-knuth-x82dhh` | `master` + the 2026-12-24 review (below). Not merged yet. |
 | `reflectgen` | `master` + the reflection generator (`tools/reflectgen`). Kept in sync by merging `master` into it. |
 | `claude/laughing-fermi-4q2r5l`, `new-features` | Fully contained in `master`. Safe to delete (not deleted yet). |
 
@@ -90,12 +91,13 @@ unmodified `master` behaves the same):
   `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4 refuses RTTR's old minimum).
 - With that Release build 40 of 80 tests fail, the same 40 on `master`
   (`rpe_pinned_test` and `rpe_plugin_reload_test` crash there too).
+  **Cause: RTTR was linked statically**, see "Shared RTTR" in the 2026-12-24
+  section; to be confirmed on Windows.
   Cause found: `rttr::type::get<double>()` in a test executable doesn't
   compare equal to the one in the library, so `TypeRenderer::toDisplayString`
   shows the type name ("double") instead of the value. The mirror deduplicates
   pinned values by that text, so on this build **pinned values stop updating
-  after the first one**. Probably the RTTR/MSVC combination (type identity
-  across modules); not fixed. Value checks in the tests that compare against
+  after the first one**. Value checks in the tests that compare against
   `TypeRenderer::toDisplayString` pass vacuously on this build.
 - The offscreen platform needs `QT_QPA_FONTDIR=C:/Windows/Fonts` for text in
   screenshots.
@@ -204,8 +206,8 @@ The user wants rpe's messages in their own spdlog-based logger. See
   - `RPE_SCALE_FRAMES=<n>` runs the test for a fixed number of frames
     (profiling).
 - Not done (perf): the producer still mirrors pins while the widget is hidden
-  (a channel pause flag); any target change rebuilds the whole tree
-  (selection lost).
+  (a channel pause flag); any target change rebuilds the whole tree (the
+  selected row is selected again).
 - Linux (GCC 13): 84/84. `rpe_log_test` clean under ThreadSanitizer;
   `rpe_log_test`, `rpe_log_unload_test`, `rpe_auto_pin_test`, `rpe_pinned_test`
   clean under ASan+UBSan (LSan: only Qt's offscreen plugin); after the
@@ -213,14 +215,56 @@ The user wants rpe's messages in their own spdlog-based logger. See
   `rpe_named_element_test`, `rpe_plugin_reload_test`. Not built on Windows yet.
 - The user fast-forwards `logger` onto `master` locally.
 
+## Done: review of the whole repo (2026-12-24)
+
+Asked for by the user ("look for what the earlier work missed"). Each bug was
+shown by a test that fails on the old code first. New tests:
+`rpe_value_safety_test`, `rpe_component_identity_test`,
+`rpe_mirror_handover_test`, `rpe_pinned_view_test`.
+
+- **Shared RTTR** (`RPE_RTTR_SHARED`, default `ON`). `rpe_core` is a shared
+  library but linked RTTR statically, so on Windows the executable and each DLL
+  had a type registry of its own. That explains the 40 failing tests, "double"
+  instead of values and the frozen pinned values (above).
+  - Reproduced on Linux with Windows-like symbol rules (`-fno-gnu-unique`,
+    `-Wl,--exclude-libs,ALL -Wl,-Bsymbolic`): static RTTR crashes the same two
+    tests; shared RTTR passes all 85. **Not tried on Windows yet.**
+  - `rttr_core.dll` must now be shipped beside `rpe_core.dll`.
+  - An RTTR target defined by the host application is used as it is. If that
+    one is static, `checkTypeRegistry()` reports `rttr-split` and the browser
+    logs an error once.
+- **Values.** A number that doesn't fit its field is refused, not wrapped; spin
+  boxes stop at the type's range; a flags editor keeps bits it has no name for;
+  a type that contains itself (list / tree node) no longer recurses forever;
+  a map key with a dot in it is one step of a path; null pointers are safe.
+- **Which component.** Two components with the same short name: remove, delete
+  confirmation, reselect and the required-component filter go by the full path.
+  A component larger than the type its name leads to isn't bound (it would be
+  read past its end); logged once as `rpe.bridge`.
+- **Mirror.** `setMirror()` with a mirror that is then destroyed no longer
+  crashes; switching to another mirror / world / none clears the panels and
+  stops the old producer's work; a re-attached mirror sends its lists again; a
+  value that can't be read any more (null pointer, map key gone) blanks its row.
+- **Grid and lists.** Clearing the property filter puts every row back as it
+  was; a named element's other fields stay live while filtering; the component
+  filter finds a namespace, the entity filter an `#id`; the trash icon is
+  readable on the selected row; "Unfreeze all" in the menu is enabled only when
+  something is frozen.
+- **Pinned properties.** The selected row survives a rebuild; the filter opens
+  closed groups that have a match and closes them again after.
+- **Log.** `ScopedLogHandler`s that end out of order never bring back an
+  unloaded plugin's handler.
+- Sample names in `rpe_pinned_shot` and the docs made generic.
+
 ## Open / waiting on the user
 
 1. **Try the pin list in the real app** (Windows): the host passes its file
    through `Settings::pinListFile`; check a plugin swap with file rows and
    session pins; convert the real TOML files with `toml2pins.py`. (The old "auto-pin rules gone after restart" report is moot:
    the rules are the file now.)
-2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
-   real app shows "double" too.
+2. **Build on Windows with the shared RTTR** (the new default) and run the
+   tests: the 40 failures should be gone. If the real app defines its own RTTR
+   target, it must be the shared one too.
 3. Delete the two merged branches (above) if the user confirms.
 4. On `reflectgen`, later (see `tools/reflectgen/NOTES-pinned-properties.md`):
    - `PROP(pin)` was to feed `setDefaultAutoPins`, which is gone: the pin list
@@ -239,8 +283,9 @@ The user wants rpe's messages in their own spdlog-based logger. See
 - **Build and tests.**
   - Configure with CMake and pick flecs/rttr through FetchContent
     (`-DFETCHCONTENT_SOURCE_DIR_FLECS=…` for a local flecs checkout).
-  - Every `rpe_*` executable is a test, except `*_shot` and `rpe_demo`.
-  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 84
+  - Every `rpe_*` executable is a test, except `*_shot`, `rpe_demo`,
+    `rpe_makeicons`, `rpe_screenshot` and `rpe_mirror_bench`.
+  - Run the tests with `QT_QPA_PLATFORM=offscreen`. The suite is 85
     executables and should all pass.
   - Tests must not write to the user's settings. They point QSettings and
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.
