@@ -290,7 +290,7 @@ int main(int argc, char* argv[])
                 trigger(phys, QStringLiteral("Wake"));
         });
         check("static + hook entries share ONE 'Debug' submenu", oneDebug);
-        check("Debug ▸ Physics holds the static action AND a hook's entry", physicsMerged);
+        check("Debug \u25B8 Physics holds the static action AND a hook's entry", physicsMerged);
         check("Debug holds entries from the set-hook and another plugin's hook", debugMerged);
         check("a label with '/' stays a top-level entry", slashTop);
         check("an action inside a submenu fires with the clicked id", wokeId == soloId);

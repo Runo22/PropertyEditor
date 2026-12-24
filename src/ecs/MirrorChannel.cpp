@@ -79,6 +79,18 @@ namespace rpe
         }
     }
 
+    void MirrorChannel::releaseSearch(qulonglong entity, const QString& text)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (_searchEntity != 0 && _searchEntity == entity && _searchText == text)
+        {
+            _searchEntity = 0;
+            _searchText.clear();
+            _outSearch = {};
+            _outSearchDirty = false;
+        }
+    }
+
     void MirrorChannel::requestSearchRefresh()
     {
         std::lock_guard<std::mutex> lk(_m);
@@ -170,11 +182,29 @@ namespace rpe
 
     // ── GUI thread: pinned watches ──────────────────────────────────────────────
 
-    void MirrorChannel::setPins(const QVector<PinKey>& pins)
+    quint64 MirrorChannel::setPins(const QVector<PinKey>& pins)
     {
         std::lock_guard<std::mutex> lk(_m);
         _pins = pins;
         _pinsChanged = true;
+        return ++_pinsGeneration;
+    }
+
+    void MirrorChannel::releasePins(quint64 pinsGeneration, quint64 autoPinsGeneration)
+    {
+        std::lock_guard<std::mutex> lk(_m);
+        if (pinsGeneration == _pinsGeneration && !_pins.isEmpty())
+        {
+            _pins.clear();
+            _pinsChanged = true;
+            ++_pinsGeneration;
+        }
+        if (autoPinsGeneration == _autoPinsGeneration && !_autoPins.isEmpty())
+        {
+            _autoPins.clear();
+            _autoPinsChanged = true;
+            ++_autoPinsGeneration;
+        }
     }
 
     void MirrorChannel::queuePinEdit(const PinKey& key, rttr::variant value)
@@ -255,14 +285,19 @@ namespace rpe
 
     std::vector<MirrorChannel::PinValue> MirrorChannel::pollPinValues()
     {
-        std::lock_guard<std::mutex> lk(_m);
-        std::vector<PinValue> v;
-        v.reserve(static_cast<size_t>(_outPinValues.size()));
-        for (auto it = _outPinValues.cbegin(); it != _outPinValues.cend(); ++it)
+        // Taken out under the lock, unpacked after it: the simulation publishes
+        // through the same lock every pump.
+        QHash<QString, PinValue> taken;
         {
-            v.push_back(it.value());
+            std::lock_guard<std::mutex> lk(_m);
+            taken.swap(_outPinValues);
         }
-        _outPinValues.clear();
+        std::vector<PinValue> v;
+        v.reserve(static_cast<size_t>(taken.size()));
+        for (PinValue& p : taken)
+        {
+            v.push_back(std::move(p));
+        }
         return v;
     }
 
@@ -378,14 +413,17 @@ namespace rpe
 
     std::vector<MirrorChannel::ValueUpdate> MirrorChannel::pollValues()
     {
-        std::lock_guard<std::mutex> lk(_m);
-        std::vector<ValueUpdate> v;
-        v.reserve(static_cast<size_t>(_outValues.size()));
-        for (auto it = _outValues.cbegin(); it != _outValues.cend(); ++it)
+        QHash<QString, ValueUpdate> taken;
         {
-            v.push_back(it.value());
+            std::lock_guard<std::mutex> lk(_m);
+            taken.swap(_outValues);
         }
-        _outValues.clear();
+        std::vector<ValueUpdate> v;
+        v.reserve(static_cast<size_t>(taken.size()));
+        for (ValueUpdate& u : taken)
+        {
+            v.push_back(std::move(u));
+        }
         return v;
     }
 

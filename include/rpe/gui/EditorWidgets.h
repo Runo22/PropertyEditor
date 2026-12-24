@@ -154,7 +154,7 @@ namespace rpe
     private:
         void _refreshText();
         QStandardItemModel* _model = nullptr;
-        bool _guard = false; // suppress reentrant updates while we mutate the model
+        qlonglong _bits = 0;
     };
 
     // ─────────────────────────────────────────────────────────────────────────────

@@ -302,6 +302,7 @@ namespace rpe
     private:
         void _setupUi();
         void _pushPins();    // send the shown session pins to the channel
+        void _releaseChannel(); // stop what we asked it to watch
         void _pushRules();   // send the file's rules + the session pins' family rules
         void _setPinList(const PinList& list, bool fileOk);
         void _usePinListPath();
@@ -396,6 +397,7 @@ namespace rpe
         QVector<int> _entryRule;                          // pin list entry → rule (-1: malformed)
         QVector<MirrorChannel::AutoPinRule> _familyRules; // session pins: who has the component
         quint64 _rulesGeneration = 0; // of the rule list sent last
+        quint64 _pinsGeneration = 0;  // of the pin set sent last
         bool _targetsPending = false; // the producer hasn't answered the last rule list yet
         mutable QSet<QString> _lastNotFoundRules; // its last answer: rules no entity had
         QVector<MirrorChannel::AutoPinTarget> _autoTargets;               // the file's

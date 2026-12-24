@@ -172,7 +172,7 @@ namespace rpe
         QStringList blocks;
         for (const HealthIssue& i : shown)
         {
-            QString b = QStringLiteral("[%1] %2 — %3\n    %4")
+            QString b = QStringLiteral("[%1] %2 \u2014 %3\n    %4")
                             .arg(QString::fromLatin1(severityLabel(i.severity)), i.check, i.subject, i.message);
             if (!i.fix.isEmpty())
             {
@@ -208,7 +208,7 @@ namespace rpe
             {
                 r.issues.append(issue(
                     Sev::Warning, "duplicate-rttr-name", QString::fromStdString(name),
-                    QStringLiteral("%1 bridged types are registered with RTTR under this same name — a name "
+                    QStringLiteral("%1 bridged types are registered with RTTR under this same name \u2014 a name "
                                    "lookup can't tell them apart.")
                         .arg(types.size()),
                     QStringLiteral("Register each under its full namespaced name, or give each flecs component "
@@ -237,7 +237,7 @@ namespace rpe
         {
             r.issues.append(issue(Sev::Error, "flecs-version-mismatch", QStringLiteral("flecs"),
                                   QStringLiteral("rpe was compiled against flecs %1, but the process runs flecs %2. "
-                                                 "Two flecs versions in one process mismatch headers/ABI — expect "
+                                                 "Two flecs versions in one process mismatch headers/ABI \u2014 expect "
                                                  "crashes that make no sense.")
                                       .arg(compiled, running),
                                   QStringLiteral("Build rpe against the application's flecs: add rpe with "
@@ -278,7 +278,7 @@ namespace rpe
                 {
                     r.issues.append(issue(
                         Sev::Error, "size-mismatch", path,
-                        QStringLiteral("The component is %1 bytes but binds %2, which is %3 bytes — its values "
+                        QStringLiteral("The component is %1 bytes but binds %2, which is %3 bytes \u2014 its values "
                                        "would be read and written through the wrong layout.")
                             .arg(size)
                             .arg(typeName(t))
@@ -344,7 +344,7 @@ namespace rpe
                 {
                     r.issues.append(issue(Sev::Warning, "unbridged-rttr-type", path,
                                           QStringLiteral("%1 entit%2 carry it and RTTR knows %3, but TypeBridge "
-                                                         "doesn't — it is neither shown nor offered in the Add menu.")
+                                                         "doesn't \u2014 it is neither shown nor offered in the Add menu.")
                                               .arg(users)
                                               .arg(users == 1 ? QStringLiteral("y") : QStringLiteral("ies"))
                                               .arg(typeName(exact)),
@@ -373,7 +373,7 @@ namespace rpe
             {
                 r.issues.append(issue(Sev::Info, "unbridged-maybe", path,
                                       QStringLiteral("Not bridged. RTTR has an unbridged type with the same short "
-                                                     "name (%1) — if it is this component's type, it isn't "
+                                                     "name (%1) \u2014 if it is this component's type, it isn't "
                                                      "registered with TypeBridge.")
                                           .arg(typeName(byLeaf)),
                                       QStringLiteral("If so: rpe::TypeBridge::registerType<%1>(\"%2\").")
@@ -389,7 +389,7 @@ namespace rpe
                 comps.sort();
                 r.issues.append(issue(
                     Sev::Warning, "same-type-twice", typeName(boundType.value(it.key(), rttr::type::get<void>())),
-                    QStringLiteral("%1 components bind this one type (%2) — at most one of them really is it; "
+                    QStringLiteral("%1 components bind this one type (%2) \u2014 at most one of them really is it; "
                                    "the others show the wrong schema.")
                         .arg(comps.size())
                         .arg(comps.join(QStringLiteral(", "))),
@@ -433,7 +433,7 @@ namespace rpe
         {
             const bool scoped = required.contains(QLatin1Char('.')) || required.contains(QStringLiteral("::"));
             r.issues.append(issue(Sev::Warning, "required-not-found", required,
-                                  QStringLiteral("No component matches — the entity list stays empty until one "
+                                  QStringLiteral("No component matches \u2014 the entity list stays empty until one "
                                                  "is registered.%1")
                                       .arg(scoped ? QStringLiteral(" A scoped name only matches that scope.")
                                                   : QString()),
@@ -497,13 +497,13 @@ namespace rpe
             QString why;
             if (onInstances > 0)
             {
-                why += QStringLiteral(" It IS on %1 non-prefab entit%2 — added to instances instead?")
+                why += QStringLiteral(" It IS on %1 non-prefab entit%2 \u2014 added to instances instead?")
                            .arg(onInstances)
                            .arg(onInstances == 1 ? QStringLiteral("y") : QStringLiteral("ies"));
             }
             if (asPair)
             {
-                why += QStringLiteral(" A prefab uses it as a PAIR — a pair id is not the tag id.");
+                why += QStringLiteral(" A prefab uses it as a PAIR \u2014 a pair id is not the tag id.");
             }
             r.issues.append(issue(Sev::Warning, "group-tag-on-no-prefab", tag,
                                   QStringLiteral("The tag exists but no prefab carries it, so no prefab is "

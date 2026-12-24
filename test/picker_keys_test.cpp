@@ -93,7 +93,7 @@ static void testPrefabPicker()
         key(p.search, Qt::Key_Down);
         check("Down walks to the next option", p.current() == QStringLiteral("Orc"));
         key(p.search, Qt::Key_Down);
-        check("Down crosses a group header (Orc → Chest)", p.current() == QStringLiteral("Chest"));
+        check("Down crosses a group header (Orc \u2192 Chest)", p.current() == QStringLiteral("Chest"));
         key(p.search, Qt::Key_Up);
         check("Up walks back", p.current() == QStringLiteral("Orc"));
 

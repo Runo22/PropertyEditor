@@ -176,13 +176,13 @@ int main(int argc, char** argv)
         auto* tree = w.findChild<QTreeWidget*>();
         QTreeWidgetItem* it = pintest::rows(tree).value(0);
 
-        check("a fresh pin shows the placeholder until a value lands", it->text(1) == QStringLiteral("…"));
+        check("a fresh pin shows the placeholder until a value lands", it->text(1) == QStringLiteral("\u2026"));
         check("...and its tooltip says no value came yet", it->toolTip(1).contains(QStringLiteral("No value yet")));
         // Double-click exactly as a user would: the view opens the editor via the
         // delegate and seeds it (from the live value if any, else the type default).
         tree->itemDoubleClicked(it, 1);
         auto* spin = tree->viewport()->findChild<QSpinBox*>();
-        check("double-clicking a fresh pin opens a type editor (int → spin box)", spin != nullptr);
+        check("double-clicking a fresh pin opens a type editor (int \u2192 spin box)", spin != nullptr);
         check("the fresh-pin editor seeds at the type default (0)", spin && spin->value() == 0);
     }
 

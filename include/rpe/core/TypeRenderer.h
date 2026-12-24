@@ -73,6 +73,19 @@ namespace rpe
 
         // Unwrap a possibly reference-wrapped variant to its value.
         static rttr::variant unwrap(const rttr::variant& v);
+
+        // A null pointer (an unwrapped empty shared_ptr, a raw T* field): it has a
+        // type but no object. Never make an rttr::instance of one.
+        static bool isNullPointer(const rttr::variant& v);
+
+        // Does a value of declared type `t` lead on to another object (T*, a smart
+        // pointer, a reference_wrapper)? Only through one can a type contain itself.
+        static bool isIndirect(rttr::type t);
+
+        // How often one type may nest in itself through a pointer (a linked list, a
+        // node with its parent) before the walk over it stops: the property grid
+        // builds its rows from types, and without an end that never finishes.
+        static constexpr int kMaxSelfNesting = 3;
     };
 
 } // namespace rpe

@@ -121,8 +121,8 @@ static void testTreeShape()
 
     QTreeWidgetItem* hud = child(child(top(tree, QStringLiteral("plugins")), QStringLiteral("output")), QStringLiteral("hud"));
     QTreeWidgetItem* ig = child(child(top(tree, QStringLiteral("plugins")), QStringLiteral("output")), QStringLiteral("ig"));
-    check("plugins ▸ output ▸ hud is a nested branch", hud != nullptr);
-    check("plugins ▸ output ▸ ig is its sibling under the SAME output node", ig != nullptr);
+    check("plugins \u25B8 output \u25B8 hud is a nested branch", hud != nullptr);
+    check("plugins \u25B8 output \u25B8 ig is its sibling under the SAME output node", ig != nullptr);
     check("hud holds Speed and Fuel (by leaf)",
           child(hud, QStringLiteral("Speed")) && child(hud, QStringLiteral("Fuel")));
     check("ig holds Radar", child(ig, QStringLiteral("Radar")) != nullptr);
@@ -130,7 +130,7 @@ static void testTreeShape()
           child(hud, QStringLiteral("Speed"))
               && child(hud, QStringLiteral("Speed"))->data(0, Qt::UserRole).toString()
                   == QStringLiteral("plugins.output.hud.Speed"));
-    check("\"::\" scopes nest too (game ▸ Health)", child(top(tree, QStringLiteral("game")), QStringLiteral("Health")));
+    check("\"::\" scopes nest too (game \u25B8 Health)", child(top(tree, QStringLiteral("game")), QStringLiteral("Health")));
     check("an escaped dot is part of the name, not a level",
           child(top(tree, QStringLiteral("(global)")), QStringLiteral("render.Stats")) != nullptr);
     check("unscoped data sits under (global)", child(top(tree, QStringLiteral("(global)")), QStringLiteral("Loose")));

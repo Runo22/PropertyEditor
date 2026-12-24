@@ -128,6 +128,7 @@ namespace rpe
         // from the GUI thread. The mirror's per-frame system runs inside your
         // world.progress() on the sim thread, so neither thread blocks and no mutex
         // is needed in your loop. Call instead of setWorld. See rpe/ecs/EcsMirror.h.
+        // Any thread (e.g. the one that made the mirror); null empties the panels.
         void setMirror(EcsMirror* mirror);
 
         // When mirroring, copy/poll only the fields currently expanded in the tree
@@ -381,6 +382,10 @@ namespace rpe
         // Apply the required-component filter (from _settings) to the entity list and,
         // in mirror mode, to the producer.
         void _applyEntityFilter();
+        void _setChannel(const std::shared_ptr<MirrorChannel>& channel); // setMirror, on the GUI thread
+        void _clearPanels();     // no entity, no rows: before another world / mirror
+        void _leaveMirrorMode(); // back to world mode's editor, toggle and (no) pins
+        void _releaseChannel();  // stop what this view asked the producer for
         // Push the configured prefab groups: icons to the widget, tag names to the
         // producer. Re-run whenever the channel changes.
         void _applyPrefabGroups();

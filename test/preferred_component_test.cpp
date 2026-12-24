@@ -122,22 +122,22 @@ static void runPreferred(bool mirrorMode)
 
     // ── first entity: nothing to keep → the first preferred one it has ─────────
     selectEntity(a, QStringLiteral("Health"));
-    check(tag + "first entity (A lacks game::Weapon) → Health, the next preferred", waitFor([&] { return current() == QStringLiteral("Health"); }));
+    check(tag + "first entity (A lacks game::Weapon) \u2192 Health, the next preferred", waitFor([&] { return current() == QStringLiteral("Health"); }));
     check(tag + "...and the property tree shows it",
           browser.propertyEditor()->model()->boundType() == rttr::type::get<Health>());
 
     // ── a previous selection the entity has still wins ─────────────────────────
     selectEntity(b, QStringLiteral("game.Weapon"));
-    check(tag + "B has Health too → stays on Health (beats the preference for Weapon)", current() == QStringLiteral("Health"));
+    check(tag + "B has Health too \u2192 stays on Health (beats the preference for Weapon)", current() == QStringLiteral("Health"));
 
     // ── switching to an entity WITHOUT the current component → preferred ──────
     selectEntity(d, QStringLiteral("game.Physics"));
-    check(tag + "D lacks Health → game::Weapon (\"::\" spelling matches \"game.Weapon\")",
+    check(tag + "D lacks Health \u2192 game::Weapon (\"::\" spelling matches \"game.Weapon\")",
           waitFor([&] { return current() == QStringLiteral("game.Weapon"); }));
 
     // ── nothing preferred present → the old behaviour (some row, never crash) ──
     selectEntity(c, QStringLiteral("game.Physics"));
-    check(tag + "C has neither → falls back to the default (a row is still selected)",
+    check(tag + "C has neither \u2192 falls back to the default (a row is still selected)",
           waitFor([&] { return !current().isEmpty(); }));
 
     // ── a component removed from the SAME entity → its neighbour, as before ────
@@ -156,7 +156,7 @@ static void runPreferred(bool mirrorMode)
         b.remove<Health>();
         list->setEntity(&world, b); // direct mode re-lists after a structural change
     }
-    check(tag + "Health removed from B → the row that took its place (Transform), not the preference",
+    check(tag + "Health removed from B \u2192 the row that took its place (Transform), not the preference",
           waitFor([&] { return current() == QStringLiteral("Transform"); }));
 
     // ── a trailing part of the path works too ───────────────────────────────────

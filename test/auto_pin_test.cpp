@@ -321,7 +321,7 @@ static void testRules()
 
     const QByteArray text = "FlightData.calibrated_airspeed\n";
     env.setList(text);
-    check("one line → a row on every entity that has it",
+    check("one line \u2192 a row on every entity that has it",
           env.waitFor([&] { return env.value("Jet_1", "FlightData.calibrated_airspeed") == shown(100.0)
                                    && env.value("Jet_2", "FlightData.calibrated_airspeed") == shown(200.0); }));
     check("...entities without the component get none", !env.entityGroups().contains("Truck"));
@@ -773,7 +773,7 @@ static void testBlocksAndCombo()
                 "level | combo=0.5,1\n"
                 "gain  | combo=0.1,0.2\n"
                 "flags[1] | Second | combo=0,1\n");
-    check("one '@ …_*_T' line: both model versions",
+    check("one '@ \u2026_*_T' line: both model versions",
           env.waitFor([&] {
               return env.value("Jet_1", "ExtU_ModelA_V_1_12_T.flap_deg") == shown(-2.5)
                   && env.value("Jet_2", "ExtU_ModelA_V_1_13_T.flap_deg") == shown(1.5)
@@ -985,7 +985,7 @@ static void testReviewFixes()
     env.w.pollNow();
     writeFile(env.list, "FlightData.altitude\nNoSuch.field\n");
     env.w.reloadPinList();
-    check("a line removed and put back between frames: its value comes back (not \"…\")",
+    check("a line removed and put back between frames: its value comes back (not \"\u2026\")",
           env.waitFor([&] { return env.value("Jet_1", "FlightData.altitude") == shown(5000.0); }));
 
     // The channel set again (the host wiring it twice).
@@ -1352,7 +1352,7 @@ static void testMany()
     for (int i = 0; i < 300; ++i)
         env.world.entity().set<FlightData>({ double(i), 0, 0 });
     env.setList("FlightData.calibrated_airspeed\n");
-    check("300 entities → 300 rows", env.waitFor([&] { return pintest::rows(env.tree).size() == 300; }, 4000));
+    check("300 entities \u2192 300 rows", env.waitFor([&] { return pintest::rows(env.tree).size() == 300; }, 4000));
     QElapsedTimer t;
     t.start();
     for (int i = 0; i < 60; ++i)

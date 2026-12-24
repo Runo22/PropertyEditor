@@ -1,5 +1,6 @@
 #include "rpe/ecs/ComponentScan.h"
 
+#include "rpe/core/Log.h"
 #include "rpe/core/TypeBridge.h"
 
 #include <QPair>
@@ -8,6 +9,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <mutex>
 
 namespace rpe
 {
@@ -51,13 +53,8 @@ namespace rpe
             // does — resolving by the leaf here would report a different (ambiguously
             // picked) type than the one actually bound whenever two components share a
             // leaf name in different namespaces, i.e. it would lie in the very case you
-            // are most likely debugging. Fall back to the leaf for components whose
-            // path doesn't resolve (matches resolveByName's own ordering).
-            rttr::type t = TypeBridge::resolveByName(path.toUtf8().constData());
-            if (!t.is_valid())
-            {
-                t = TypeBridge::resolveByName(raw);
-            }
+            // are most likely debugging. (resolveByName falls back to the leaf itself.)
+            const rttr::type t = TypeBridge::resolveByName(path.toUtf8().constData());
             r.bridged = t.is_valid();
             if (r.bridged)
             {
@@ -142,13 +139,25 @@ namespace rpe
 
     flecs::entity findComponentEntity(const flecs::world& world, const QString& name, bool bridgedOnly)
     {
-        flecs::entity found;
+        // The full path decides ("game.Stats", "game::Stats"; a component in no
+        // scope is its own path) — only a name that is nobody's path is taken as a
+        // leaf. One pass that stopped at the first match of either kind handed out
+        // ai::Stats for "Stats" although an unscoped Stats existed.
+        QString want = name;
+        want.replace(QStringLiteral("::"), QStringLiteral("."));
+        while (want.startsWith(QLatin1Char('.')))
+        {
+            want.remove(0, 1);
+        }
+        flecs::entity exact;
+        flecs::entity byLeaf;
+        QString byLeafPath;
         flecs::query<> q = const_cast<flecs::world&>(world)
                                .query_builder()
                                .with<flecs::Component>()
                                .build();
         q.each([&](flecs::entity comp) {
-            if (found.is_valid())
+            if (exact.is_valid())
             {
                 return;
             }
@@ -157,27 +166,93 @@ namespace rpe
             {
                 return;
             }
-            // Match either the short (leaf) name or the full scoped path, so callers
-            // can pass either "Transform" or "game::Transform" / "game.Transform".
-            const QString leaf = QString::fromUtf8(cn);
-            bool nameMatch = (name == leaf);
-            if (!nameMatch)
-            {
-                const flecs::string path = comp.path("::", "");
-                const flecs::string dotPath = comp.path(".", "");
-                nameMatch = (name == QString::fromUtf8(path.c_str())) || (name == QString::fromUtf8(dotPath.c_str()));
-            }
-            if (!nameMatch)
+            const flecs::string fp = comp.path(".", "");
+            const QString path = fp.c_str() ? QString::fromUtf8(fp.c_str()) : QString();
+            const bool isPath = (path == want);
+            if (!isPath && QString::fromUtf8(cn) != name)
             {
                 return;
             }
-            if (bridgedOnly && !TypeBridge::resolveByName(cn).is_valid())
+            if (bridgedOnly && !TypeBridge::resolveByName(path.toUtf8().constData()).is_valid())
             {
                 return;
             }
-            found = comp;
+            if (isPath)
+            {
+                exact = comp;
+                return;
+            }
+            // Several share the leaf: the shortest path, then alphabetical (as
+            // matchComponentName), so the pick never depends on registration order.
+            if (!byLeaf.is_valid() || path.size() < byLeafPath.size()
+                || (path.size() == byLeafPath.size() && path < byLeafPath))
+            {
+                byLeaf = comp;
+                byLeafPath = path;
+            }
         });
-        return found;
+        return exact.is_valid() ? exact : byLeaf;
+    }
+
+    std::vector<flecs::id_t> componentsNamed(const flecs::entity& e, const QString& name)
+    {
+        QString want = name;
+        want.replace(QStringLiteral("::"), QStringLiteral("."));
+        while (want.startsWith(QLatin1Char('.')))
+        {
+            want.remove(0, 1);
+        }
+        std::vector<flecs::id_t> exact;
+        std::vector<flecs::id_t> byLeaf;
+        e.each([&](flecs::id id) {
+            if (!id.is_entity())
+            {
+                return;
+            }
+            const flecs::entity comp = id.entity();
+            const char* cn = comp.name();
+            if (!cn || cn[0] == '\0')
+            {
+                return;
+            }
+            const flecs::string fp = comp.path(".", "");
+            if (fp.c_str() && QString::fromUtf8(fp.c_str()) == want)
+            {
+                exact.push_back(id.raw_id());
+            }
+            else if (QString::fromUtf8(cn) == name)
+            {
+                byLeaf.push_back(id.raw_id());
+            }
+        });
+        return exact.empty() ? byLeaf : exact;
+    }
+
+    rttr::type resolveComponentType(const QString& path, int32_t componentSize)
+    {
+        const rttr::type t = TypeBridge::resolveByName(path.toUtf8().constData());
+        if (!t.is_valid() || componentSize <= 0 || t.get_sizeof() <= static_cast<size_t>(componentSize))
+        {
+            return t;
+        }
+        // A type bigger than the component (matched through the short name, usually):
+        // its fields lie outside the component's memory. Say it once per component.
+        static std::mutex m;
+        static QSet<QString> said;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (said.contains(path))
+            {
+                return rttr::type::get_by_name(std::string());
+            }
+            said.insert(path);
+        }
+        rpe::logf(rpe::LogLevel::Warning, "rpe.bridge",
+                  "component \"%s\" is %d bytes but its name resolves to %s (%d bytes) - not shown, as reading it would "
+                  "leave the component's memory. Bind its own type: registerType<T>(\"%s\") or rpe::bindComponent<T>(world).",
+                  qPrintable(path), static_cast<int>(componentSize), t.get_name().to_string().c_str(),
+                  static_cast<int>(t.get_sizeof()), qPrintable(path));
+        return rttr::type::get_by_name(std::string());
     }
 
     QString pairTargetName(flecs::entity target)
@@ -400,10 +475,7 @@ namespace rpe
             {
                 return TargetKind::Tag;
             }
-            // Resolved like the component listing does: the full path, else the leaf.
-            const char* leaf = e.name().c_str();
-            const bool yours = TypeBridge::resolveByName(path.toUtf8().constData()).is_valid()
-                || (leaf && TypeBridge::resolveByName(leaf).is_valid());
+            const bool yours = TypeBridge::resolveByName(path.toUtf8().constData()).is_valid();
             return yours ? TargetKind::Data : TargetKind::None;
         }
     } // namespace

@@ -169,7 +169,7 @@ namespace rpe
         // is normally the trash (remove.png). Clicking it once "arms" that row: the
         // icon becomes a warning-coloured button (confirm.png). Clicking again
         // removes. Selecting another row, clicking elsewhere, or focus loss reverts
-        // the armed row (handled by the owning widget clearing `confirmName`).
+        // the armed row (handled by the owning widget clearing `confirmKey`).
         // Plain delegate (no Q_OBJECT) — the widget supplies callbacks.
         class RemoveButtonDelegate : public QStyledItemDelegate
         {
@@ -181,7 +181,9 @@ namespace rpe
             // matching rows, the others dimmed. Off while no search is active.
             QHash<QString, int> matchCounts;
             bool matchActive = false;
-            QString confirmName;       // component currently armed for delete
+            // The row armed for delete, by its key (the full path): two components
+            // that share the shown leaf name must not confirm for each other.
+            QString confirmKey;
             QListWidget* list = nullptr;
             std::function<void(const QString&, int kind, qulonglong rawId)> onRemove;
 
@@ -197,9 +199,9 @@ namespace rpe
             }
             void clearConfirm()
             {
-                if (!confirmName.isEmpty())
+                if (!confirmKey.isEmpty())
                 {
-                    confirmName.clear();
+                    confirmKey.clear();
                     repaint();
                 }
             }
@@ -300,11 +302,10 @@ namespace rpe
                 const QRect cell = glyphRect(opt);
                 const int isz = cell.height() * 70 / 100;
                 const QRect btn(cell.x() + (cell.width() - isz) / 2, cell.y() + (cell.height() - isz) / 2, isz, isz);
-                const QString name = index.data(Qt::DisplayRole).toString();
                 p->save();
                 p->setRenderHint(QPainter::Antialiasing, true);
                 p->setRenderHint(QPainter::SmoothPixmapTransform, true);
-                if (name == confirmName)
+                if (!confirmKey.isEmpty() && index.data(CompKeyRole).toString() == confirmKey)
                 {
                     // Armed: warning-coloured button + white check ("click to confirm").
                     p->setPen(Qt::NoPen);
@@ -334,21 +335,21 @@ namespace rpe
                 if (!enabled || ev->type() != QEvent::MouseButtonRelease)
                     return false;
                 auto* me = static_cast<QMouseEvent*>(ev);
-                const QString name = index.data(Qt::DisplayRole).toString();
+                const QString key = index.data(CompKeyRole).toString();
                 if (me->button() == Qt::LeftButton && glyphRect(opt).contains(me->pos()))
                 {
-                    if (name == confirmName)
+                    if (!confirmKey.isEmpty() && key == confirmKey)
                     {
-                        confirmName.clear();
+                        confirmKey.clear();
                         if (onRemove)
                         {
-                            onRemove(name, index.data(CompKindRole).toInt(),
+                            onRemove(key, index.data(CompKindRole).toInt(),
                                      index.data(CompRawIdRole).toULongLong()); // second click → remove
                         }
                     }
                     else
                     {
-                        confirmName = name; // first click → arm confirm
+                        confirmKey = key; // first click → arm confirm
                     }
                     repaint();
                     return true; // consume — no selection change / edit
@@ -403,7 +404,7 @@ namespace rpe
         layout->addLayout(headerRow);
 
         _filterEdit = new QLineEdit(this);
-        _filterEdit->setPlaceholderText(tr("Filter components…"));
+        _filterEdit->setPlaceholderText(tr("Filter components\u2026"));
         _filterEdit->setClearButtonEnabled(true);
         layout->addWidget(_filterEdit);
         connect(_filterEdit, &QLineEdit::textChanged, this, [this] {
@@ -417,10 +418,8 @@ namespace rpe
         del->list = _list;
         del->onRemove = [this](const QString& name, int /*kind*/, qulonglong rawId) {
             // Prefer the flecs id for EVERY row that carries one (data, tag and pair
-            // rows all do): it removes exactly the clicked component. By-name removal
-            // matches on the short leaf name, so a leaf collision (game.Transform vs
-            // physics.Transform) could take the wrong one — only used as a fallback
-            // for rows with no id.
+            // rows all do): it removes exactly the clicked component. By name (the
+            // row's full path) only for rows with no id.
             if (rawId != 0)
                 emit removeComponentIdRequested(rawId);
             else if (!name.isEmpty())
@@ -572,7 +571,7 @@ namespace rpe
             item->setFont(0, f);
             item->setData(0, AddKindRole, static_cast<int>(AddKind::Existing));
             item->setData(0, AddPairRole, pairId);
-            item->setToolTip(0, item->toolTip(0) + QObject::tr("\nAlready on this entity — Enter / click selects it"));
+            item->setToolTip(0, item->toolTip(0) + QObject::tr("\nAlready on this entity \u2014 Enter / click selects it"));
         }
 
         void setItalic(QTreeWidgetItem* item)
@@ -698,7 +697,7 @@ namespace rpe
             if (ECS_IS_PAIR(static_cast<ecs_id_t>(id)))
             {
                 const QString text = item->text();
-                const int arrow = text.indexOf(QStringLiteral(" → "));
+                const int arrow = text.indexOf(QStringLiteral(" \u2192 "));
                 out.insert(static_cast<quint32>(ECS_PAIR_FIRST(static_cast<ecs_id_t>(id))),
                            arrow >= 0 ? text.mid(arrow + 3) : text);
             }
@@ -797,7 +796,7 @@ namespace rpe
             auto* rel = new QTreeWidgetItem(groupFor(relRootLabel, scope), { leaf });
             rel->setFlags(Qt::ItemIsEnabled);
             rel->setToolTip(0, entry.exclusive
-                                   ? tr("%1 — exclusive: a new target replaces the current one").arg(full)
+                                   ? tr("%1 \u2014 exclusive: a new target replaces the current one").arg(full)
                                    : full);
             const QString replaces = (entry.exclusive && hasTarget.contains(relLo))
                 ? tr("  (replaces %1)").arg(hasTarget.value(relLo))
@@ -806,7 +805,7 @@ namespace rpe
             // entity already has (shown only when the filter asks for them).
             const QStringList labels = targetLabels(targets);
             const auto addTarget = [&](int i, bool there) {
-                auto* item = new QTreeWidgetItem(rel, { QStringLiteral("→ ") + labels[i] + (there ? QString() : replaces) });
+                auto* item = new QTreeWidgetItem(rel, { QStringLiteral("\u2192 ") + labels[i] + (there ? QString() : replaces) });
                 item->setToolTip(0, QStringLiteral("(%1, %2)").arg(full, targets[i].path));
                 item->setData(0, Qt::UserRole, full + QLatin1Char(' ') + targets[i].path);
                 item->setData(0, AddKindRole, static_cast<int>(AddKind::PairTarget));
@@ -827,9 +826,9 @@ namespace rpe
             }
             if (other)
             {
-                auto* item = new QTreeWidgetItem(rel, { tr("Other target…") });
+                auto* item = new QTreeWidgetItem(rel, { tr("Other target\u2026") });
                 setItalic(item);
-                item->setData(0, Qt::UserRole, full + QLatin1Char(' ') + tr("Other target…"));
+                item->setData(0, Qt::UserRole, full + QLatin1Char(' ') + tr("Other target\u2026"));
                 item->setData(0, AddKindRole, static_cast<int>(AddKind::OtherTarget));
                 item->setData(0, AddRelRole, entry.id);
                 ++offered;
@@ -886,7 +885,7 @@ namespace rpe
             return present.contains(static_cast<qulonglong>(pairId));
         };
 
-        auto* back = new QTreeWidgetItem(tree, { QStringLiteral("← ") + componentLeaf(entry->path) + tr(" — choose a target") });
+        auto* back = new QTreeWidgetItem(tree, { QStringLiteral("\u2190 ") + componentLeaf(entry->path) + tr(" \u2014 choose a target") });
         back->setFlags(Qt::ItemIsEnabled);
         back->setData(0, AddKindRole, static_cast<int>(AddKind::Back));
         back->setToolTip(0, tr("Back to the components (Backspace in an empty filter)"));
@@ -1026,7 +1025,7 @@ namespace rpe
             }
             if (item->data(0, AddKindRole).isValid() && kind == AddKind::TypedPath)
             {
-                item->setText(0, tr("Use “%1” as the target").arg(s));
+                item->setText(0, tr("Use \u201C%1\u201D as the target").arg(s));
                 item->setData(0, AddPathRole, s);
                 item->setData(0, Qt::UserRole, s);
                 item->setHidden(s.isEmpty());
@@ -1076,8 +1075,8 @@ namespace rpe
             _addSearch->blockSignals(true);
             _addSearch->clear();
             _addSearch->blockSignals(false);
-            _addSearch->setPlaceholderText(relation != 0 ? tr("Filter targets, or type a path…")
-                                                         : tr("Filter components…"));
+            _addSearch->setPlaceholderText(relation != 0 ? tr("Filter targets, or type a path\u2026")
+                                                         : tr("Filter components\u2026"));
         }
         _fillAddTree();
         _filterAddTree();
@@ -1179,7 +1178,7 @@ namespace rpe
         lay->setSpacing(4);
 
         auto* search = new QLineEdit(popup);
-        search->setPlaceholderText(tr("Filter components…"));
+        search->setPlaceholderText(tr("Filter components\u2026"));
         search->setClearButtonEnabled(true);
         lay->addWidget(search);
 
@@ -1303,7 +1302,8 @@ namespace rpe
                     {
                         const flecs::entity typeEnt = world->entity(tid);
                         const flecs::string tp = typeEnt.path(".", "");
-                        const rttr::type rt = TypeBridge::resolveByName(tp.c_str() ? tp.c_str() : "");
+                        const flecs::Component* tcd = typeEnt.try_get<flecs::Component>();
+                        const rttr::type rt = resolveComponentType(tp.c_str() ? QString::fromUtf8(tp.c_str()) : QString(), tcd ? tcd->size : 0);
                         if (rt.is_valid())
                         {
                             _components.append(ComponentInfo { id, rt });
@@ -1346,10 +1346,10 @@ namespace rpe
                 }
 
                 // Only components we can actually inspect/edit (a TypeBridge wrapper
-                // turns the raw component pointer into an RTTR instance). resolveByName
-                // bridges flecs' short component name to the registered RTTR type, which
-                // may be scoped or registered under a different name.
-                const rttr::type t = TypeBridge::resolveByName(raw);
+                // turns the raw component pointer into an RTTR instance). By the FULL
+                // path, as in mirror mode: by the leaf, two components that share it
+                // (game::Stats, ai::Stats) both got the same one's type.
+                const rttr::type t = resolveComponentType(fullPath, cd->size);
                 if (!t.is_valid())
                 {
                     return;
@@ -1403,11 +1403,16 @@ namespace rpe
         // rebuild — e.g. after a sibling component is removed, or when switching to an
         // entity that also has it — instead of snapping back to the first row.
         const QString prevSelName = _list->currentItem() ? _list->currentItem()->text() : QString();
+        const QString prevSelKey = _list->currentItem() ? _list->currentItem()->data(CompKeyRole).toString() : QString();
         const int prevSelRow = _list->currentRow();
         // Same entity re-listed (a component was added/removed) vs another entity.
         const qulonglong entityId = e.is_valid() ? static_cast<qulonglong>(e.id()) : 0;
         const bool sameEntity = entityId != 0 && entityId == _listedEntity;
         _listedEntity = entityId;
+        if (auto* del = static_cast<RemoveButtonDelegate*>(_rowDelegate); del && !sameEntity)
+        {
+            del->clearConfirm(); // a first click on another entity's row confirms nothing here
+        }
 
         QVector<qulonglong> rawIds;
         {
@@ -1426,6 +1431,7 @@ namespace rpe
             item->setData(CompKeyRole, keys[i]);
             item->setData(CompKindRole, dataKinds[i]);
             item->setData(CompRawIdRole, i < rawIds.size() ? rawIds[i] : 0ull);
+            item->setToolTip(keys[i] != names[i] ? keys[i] : QString());
         }
         for (const auto& r : extraRows)
         {
@@ -1440,15 +1446,16 @@ namespace rpe
         // DATA rows — the first names.size() items — are selectable); else default to
         // the first, or deselect when there are no data rows.
         QListWidgetItem* reselect = nullptr;
-        if (!prevSelName.isEmpty())
+        for (int i = 0; i < names.size() && !prevSelKey.isEmpty(); ++i)
         {
-            for (int i = 0; i < names.size(); ++i)
+            if (keys[i] == prevSelKey)
             {
-                if (_list->item(i)->text() == prevSelName)
-                {
-                    reselect = _list->item(i);
-                    break;
-                }
+                reselect = _list->item(i);
+                break;
+            }
+            if (!reselect && !sameEntity && _list->item(i)->text() == prevSelName)
+            {
+                reselect = _list->item(i); // another entity: its namesake, unless the exact one follows
             }
         }
         if (reselect)
@@ -1515,14 +1522,14 @@ namespace rpe
             _entitySwitch = false; // same composition: the selection simply stays
             return;                // unchanged → keep selection, no flicker
         }
-        // Drop a pending delete-confirm (keyed on the display text) if its row is
-        // no longer shown.
-        if (auto* del = static_cast<RemoveButtonDelegate*>(_rowDelegate); del && !del->confirmName.isEmpty())
+        // Drop a pending delete-confirm if its row is no longer shown, or the rows
+        // are another entity's.
+        if (auto* del = static_cast<RemoveButtonDelegate*>(_rowDelegate); del && !del->confirmKey.isEmpty())
         {
             bool stillThere = false;
             for (const auto& r : rows)
-                stillThere |= (rowDisplay(r) == del->confirmName);
-            if (!stillThere)
+                stillThere |= (r.key() == del->confirmKey);
+            if (!stillThere || _entitySwitch)
                 del->clearConfirm();
         }
         _mirrorRows = rows;
@@ -1569,8 +1576,12 @@ namespace rpe
                 }
                 if (r.kind == MirrorChannel::RowKind::PairData)
                 {
-                    item->setToolTip(QStringLiteral("(%1, %2) — pair carrying %3")
+                    item->setToolTip(QStringLiteral("(%1, %2) \u2014 pair carrying %3")
                                          .arg(r.name, r.pairTarget, r.typeName));
+                }
+                else if (r.name != item->text())
+                {
+                    item->setToolTip(r.name); // the row shows the leaf only
                 }
             }
             else
@@ -1579,8 +1590,8 @@ namespace rpe
                 // but never selectable/current.
                 item->setFlags(Qt::ItemIsEnabled);
                 item->setToolTip(r.kind == MirrorChannel::RowKind::Pair
-                                     ? QStringLiteral("(%1, %2) — relationship pair (no data)").arg(r.name, r.pairTarget)
-                                     : QStringLiteral("%1 — tag (no data)").arg(r.name));
+                                     ? QStringLiteral("(%1, %2) \u2014 relationship pair (no data)").arg(r.name, r.pairTarget)
+                                     : QStringLiteral("%1 \u2014 tag (no data)").arg(r.name));
             }
         }
         _list->blockSignals(false);

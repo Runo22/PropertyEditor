@@ -205,17 +205,17 @@ int main(int argc, char** argv)
         check("a short-name hint for a component NO entity uses stays silent",
               rpe::checkComponents(idle).about(QStringLiteral("plug.Gizmo")).isEmpty());
     }
-    check("RTTR-registered, unbridged, CARRIED by an entity → Warning",
+    check("RTTR-registered, unbridged, CARRIED by an entity \u2192 Warning",
           has(comps, "unbridged-rttr-type", "plug.UsedRttrOnly")
               && comps.about(QStringLiteral("plug.UsedRttrOnly")).first().severity == rpe::HealthIssue::Severity::Warning);
-    check("RTTR-registered, unbridged, on NO entity yet → only Info",
+    check("RTTR-registered, unbridged, on NO entity yet \u2192 only Info",
           has(comps, "unbridged-rttr-type", "plug.RttrOnly")
               && comps.about(QStringLiteral("plug.RttrOnly")).first().severity == rpe::HealthIssue::Severity::Info);
     check("a VALUE type of a bridged component (Vec3 in Body::pos) is not reported",
           comps.about(QStringLiteral("Vec3")).isEmpty());
     check("std::optional<int> (a value type, and std::) is not reported",
           comps.about(QStringLiteral("std.optional<int>")).isEmpty());
-    check("an unbridged same-SHORT-name RTTR type → only a hint", has(comps, "unbridged-maybe", "plug.Gizmo"));
+    check("an unbridged same-SHORT-name RTTR type \u2192 only a hint", has(comps, "unbridged-maybe", "plug.Gizmo"));
     // The old automatic qWarning's false positive: an unbridged engine component that
     // merely SHARES A SHORT NAME with some RTTR type ("audio.Settings" vs an unrelated
     // RTTR "Settings") was reported as a missing registration. Now it's only a hint.
@@ -284,7 +284,7 @@ int main(int argc, char** argv)
               rpe::checkComponents(clean).toText(rpe::HealthIssue::Severity::Warning) == QStringLiteral("No issues."));
     }
 
-    check("NOTHING was logged by itself — checks are on demand only", g_warnings == 0);
+    check("NOTHING was logged by itself \u2014 checks are on demand only", g_warnings == 0);
 
     printf(g_fails ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", g_fails);
     return g_fails ? 1 : 0;

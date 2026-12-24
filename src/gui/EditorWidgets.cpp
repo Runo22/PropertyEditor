@@ -200,13 +200,13 @@ namespace rpe
             _button->setStyleSheet(QStringLiteral(
                 "QToolButton { border: none; margin: 0; padding: 0; background: transparent; }"
                 "QToolButton::menu-indicator { image: none; }"));
-            _button->setToolTip(tr("Browse for a file or folder…"));
+            _button->setToolTip(tr("Browse for a file or folder\u2026"));
             auto* menu = new QMenu(_button);
             auto* menuStyle = new MenuIconStyle; // wraps the app style; larger icons
             menuStyle->setParent(menu);
             menu->setStyle(menuStyle);
-            QAction* pickFile = menu->addAction(fileIcon(), tr("Choose File…"));
-            QAction* pickDir = menu->addAction(folderIcon(), tr("Choose Folder…"));
+            QAction* pickFile = menu->addAction(fileIcon(), tr("Choose File\u2026"));
+            QAction* pickDir = menu->addAction(folderIcon(), tr("Choose Folder\u2026"));
             connect(pickFile, &QAction::triggered, this, [this] { _pick(Mode::OpenFile); });
             connect(pickDir, &QAction::triggered, this, [this] { _pick(Mode::Directory); });
             _button->setMenu(menu);
@@ -215,7 +215,7 @@ namespace rpe
         else
         {
             _button->setStyleSheet(QStringLiteral("QToolButton { border: none; margin: 0; padding: 0; background: transparent; }"));
-            _button->setToolTip(tr("Browse…"));
+            _button->setToolTip(tr("Browse\u2026"));
             connect(_button, &QToolButton::clicked, this, &FilePathEditor::_browse);
         }
 
@@ -281,7 +281,7 @@ namespace rpe
         layout->addWidget(_swatch, 1);
 
         _button = new QToolButton(this);
-        _button->setText(QStringLiteral("…"));
+        _button->setText(QStringLiteral("\u2026"));
         layout->addWidget(_button);
 
         connect(_button, &QToolButton::clicked, this, &ColorEditor::_pick);
@@ -375,7 +375,6 @@ namespace rpe
 
     void FlagsEditor::setFlags(const QList<QPair<QString, qint64>>& flags)
     {
-        _guard = true;
         _model->clear();
         for (const auto& f : flags)
         {
@@ -389,48 +388,45 @@ namespace rpe
             item->setData(QVariant::fromValue<qlonglong>(f.second), kFlagBitsRole);
             _model->appendRow(item);
         }
-        _guard = false;
         polishChoiceList(this);
         _refreshText();
     }
 
     qlonglong FlagsEditor::bits() const
     {
-        qlonglong out = 0;
-        for (int i = 0; i < _model->rowCount(); ++i)
-        {
-            const QStandardItem* it = _model->item(i);
-            if (it->checkState() == Qt::Checked)
-            {
-                out |= it->data(kFlagBitsRole).toLongLong();
-            }
-        }
-        return out;
+        return _bits;
     }
 
     void FlagsEditor::setBits(qlonglong bits)
     {
-        _guard = true;
+        // The value itself is kept, not just the checked boxes: a bit no flag names
+        // must survive an edit of the others.
+        _bits = bits;
         for (int i = 0; i < _model->rowCount(); ++i)
         {
             QStandardItem* it = _model->item(i);
             const qlonglong b = it->data(kFlagBitsRole).toLongLong();
             it->setCheckState((b != 0 && (bits & b) == b) ? Qt::Checked : Qt::Unchecked);
         }
-        _guard = false;
         _refreshText();
     }
 
     void FlagsEditor::_refreshText()
     {
         QStringList on;
+        qlonglong rest = _bits;
         for (int i = 0; i < _model->rowCount(); ++i)
         {
             const QStandardItem* it = _model->item(i);
             if (it->checkState() == Qt::Checked)
             {
                 on << it->text();
+                rest &= ~it->data(kFlagBitsRole).toLongLong();
             }
+        }
+        if (rest != 0)
+        {
+            on << QStringLiteral("0x%1").arg(static_cast<qulonglong>(rest), 0, 16); // bits no flag names
         }
         lineEdit()->setText(on.isEmpty() ? QStringLiteral("0") : on.join(QStringLiteral(" | ")));
     }
@@ -443,13 +439,13 @@ namespace rpe
             const QModelIndex idx = view()->indexAt(me->pos());
             if (idx.isValid())
             {
-                QStandardItem* it = _model->itemFromIndex(idx);
-                it->setCheckState(it->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
-                if (!_guard)
-                {
-                    _refreshText();
-                    emit bitsChanged();
-                }
+                // Toggle the row's bits and read every box back from the result: an
+                // umbrella flag ("All") goes off with any of its members, and on with
+                // the last one.
+                const QStandardItem* it = _model->itemFromIndex(idx);
+                const qlonglong b = it->data(kFlagBitsRole).toLongLong();
+                setBits(it->checkState() == Qt::Checked ? (_bits & ~b) : (_bits | b));
+                emit bitsChanged();
                 return true; // consume: don't let the view close the popup
             }
         }
@@ -616,7 +612,7 @@ namespace rpe
                 auto* sb = new QSpinBox(this);
                 sb->setRange(static_cast<int>(qMax<double>(f.min, std::numeric_limits<int>::min())),
                              static_cast<int>(qMin<double>(f.max, std::numeric_limits<int>::max())));
-                sb->setSingleStep(f.step > 0 ? static_cast<int>(f.step) : 1);
+                sb->setSingleStep(f.step > 1 ? static_cast<int>(qMin(f.step, 1e9)) : 1);
                 spin = sb;
             }
             else

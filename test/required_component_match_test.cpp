@@ -106,14 +106,14 @@ int main(int argc, char** argv)
     });
 
     World fx;
-    check("\"game::Stats\" selects game::Stats — not the same-named ai::Stats",
+    check("\"game::Stats\" selects game::Stats \u2014 not the same-named ai::Stats",
           listedFor("game::Stats", fx) == QStringLiteral("Hero"));
     check("\"ai::Stats\" selects ai::Stats", listedFor("ai::Stats", fx) == QStringLiteral("Bot"));
     check("a dotted path works the same (\"game.Stats\")", listedFor("game.Stats", fx) == QStringLiteral("Hero"));
     check("a leading root separator is tolerated (\"::game::Stats\")",
           listedFor("::game::Stats", fx) == QStringLiteral("Hero"));
 
-    check("a scope-aligned suffix resolves (\"npc::Enemy\" → game.npc.Enemy)",
+    check("a scope-aligned suffix resolves (\"npc::Enemy\" \u2192 game.npc.Enemy)",
           listedFor("npc::Enemy", fx) == QStringLiteral("Orc"));
     check("a leaf matching exactly one component still works (\"Enemy\")",
           listedFor("Enemy", fx) == QStringLiteral("Orc"));
@@ -126,7 +126,7 @@ int main(int argc, char** argv)
               && g_lastWarning.contains(QStringLiteral("ai.Stats")));
 
     // A SCOPED name that doesn't exist must never fall back to another namespace.
-    check("\"physics::Stats\" (no such scope) lists nothing — no leaf fallback",
+    check("\"physics::Stats\" (no such scope) lists nothing \u2014 no leaf fallback",
           listedFor("physics::Stats", fx).isEmpty());
     check("...and warns that it wasn't found", g_warnings == 1 && g_lastWarning.contains(QStringLiteral("not found")));
 

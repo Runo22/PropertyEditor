@@ -550,14 +550,14 @@ static void testPicker(bool mirrorMode)
         if ((*it)->text(0) == QStringLiteral("Damage") && *it != damage)
             plainDamage = *it;
     check("...and is still offered by itself, though the entity has a pair of it", plainDamage != nullptr);
-    check("what can be added comes first, then Other target…, then the entity's own pair (marked)",
-          childTexts(damage) == (QStringList { QStringLiteral("\u2192 Left"), QStringLiteral("Other target…"),
+    check("what can be added comes first, then Other target\u2026, then the entity's own pair (marked)",
+          childTexts(damage) == (QStringList { QStringLiteral("\u2192 Left"), QStringLiteral("Other target\u2026"),
                                                QStringLiteral("\u2192 Fire  (already added)") }));
     check("...the entity's own pair is hidden while browsing", findItem(tree, QStringLiteral("\u2192 Fire  (already added)"), damage)
                                                                && findItem(tree, QStringLiteral("\u2192 Fire  (already added)"), damage)->isHidden());
     QTreeWidgetItem* position = findItem(tree, QStringLiteral("Position"), rels);
     check("an Also relationship is under Relationships with its target",
-          position && childTexts(position).contains(QStringLiteral("→ World")));
+          position && childTexts(position).contains(QStringLiteral("\u2192 World")));
     QTreeWidgetItem* plainPos = nullptr;
     for (QTreeWidgetItemIterator it(tree); *it; ++it)
         if ((*it)->text(0) == QStringLiteral("Position") && *it != position)
@@ -566,10 +566,10 @@ static void testPicker(bool mirrorMode)
     check("Health (on the entity) isn't offered", !findItem(tree, QStringLiteral("Health")));
     QTreeWidgetItem* team = findItem(tree, QStringLiteral("Team"), rels);
     check("an Exclusive relationship says what it replaces",
-          team && childTexts(team).contains(QStringLiteral("→ Red  (replaces Blue)")));
+          team && childTexts(team).contains(QStringLiteral("\u2192 Red  (replaces Blue)")));
     QTreeWidgetItem* element = findItem(tree, QStringLiteral("Element"), rels);
-    check("a OneOf relationship lists its children, without Other target…",
-          element && childTexts(element) == (QStringList { QStringLiteral("→ Fire"), QStringLiteral("→ Ice") }));
+    check("a OneOf relationship lists its children, without Other target\u2026",
+          element && childTexts(element) == (QStringList { QStringLiteral("\u2192 Fire"), QStringLiteral("\u2192 Ice") }));
     check("relationships start collapsed", damage && !damage->isExpanded() && team && !team->isExpanded());
     check("Relationships come before Tags, last but one",
           tree && tree->topLevelItemCount() >= 2
@@ -597,7 +597,7 @@ static void testPicker(bool mirrorMode)
     QTreeWidgetItem* el2 = findItem(tree, QStringLiteral("Element"), rels);
     emit tree->itemClicked(el2, 0);
     check("a click opens a relationship", el2 && el2->isExpanded());
-    emit tree->itemClicked(findItem(tree, QStringLiteral("→ Ice"), el2), 0);
+    emit tree->itemClicked(findItem(tree, QStringLiteral("\u2192 Ice"), el2), 0);
     pump();
     check("a click on a target adds the pair", s.hero.has(s.element, s.elIce));
     closePopup();
@@ -606,12 +606,12 @@ static void testPicker(bool mirrorMode)
     open();
     rels = findItem(tree, QStringLiteral("Relationships"));
     QTreeWidgetItem* likes = findItem(tree, QStringLiteral("Likes"), rels);
-    QTreeWidgetItem* other = likes ? findItem(tree, QStringLiteral("Other target…"), likes) : nullptr;
-    check("a relationship with nothing in use offers Other target…", other != nullptr);
+    QTreeWidgetItem* other = likes ? findItem(tree, QStringLiteral("Other target\u2026"), likes) : nullptr;
+    check("a relationship with nothing in use offers Other target\u2026", other != nullptr);
     emit tree->itemClicked(other, 0);
     QCoreApplication::processEvents();
-    check("Other target… opens the target step",
-          tree->topLevelItemCount() > 0 && tree->topLevelItem(0)->text(0).startsWith(QStringLiteral("← Likes")));
+    check("Other target\u2026 opens the target step",
+          tree->topLevelItemCount() > 0 && tree->topLevelItem(0)->text(0).startsWith(QStringLiteral("\u2190 Likes")));
     QTreeWidgetItem* ents = findItem(tree, QStringLiteral("Entities"));
     check("the target step's groups are open, filter empty",
           ents && ents->isExpanded() && (!findItem(tree, QStringLiteral("Tags")) || findItem(tree, QStringLiteral("Tags"))->isExpanded()));
@@ -653,7 +653,7 @@ static void testPicker(bool mirrorMode)
           findItem(tree, QStringLiteral("Relationships")) != nullptr);
     rels = findItem(tree, QStringLiteral("Relationships"));
     likes = findItem(tree, QStringLiteral("Likes"), rels);
-    emit tree->itemClicked(findItem(tree, QStringLiteral("Other target…"), likes), 0);
+    emit tree->itemClicked(findItem(tree, QStringLiteral("Other target\u2026"), likes), 0);
     search->setText(QStringLiteral("Apples"));
     QCoreApplication::processEvents();
     check("typing narrows the entities and highlights the match",
@@ -666,7 +666,7 @@ static void testPicker(bool mirrorMode)
     open();
     rels = findItem(tree, QStringLiteral("Relationships"));
     likes = findItem(tree, QStringLiteral("Likes"), rels);
-    emit tree->itemClicked(findItem(tree, QStringLiteral("Other target…"), likes), 0);
+    emit tree->itemClicked(findItem(tree, QStringLiteral("Other target\u2026"), likes), 0);
     search->setText(QStringLiteral("b::Fire"));
     QCoreApplication::processEvents();
     check("a path no row matches offers itself as the target",
@@ -685,7 +685,7 @@ static void testPicker(bool mirrorMode)
     check("the target step shows the entity's own pair, marked, LAST under In use",
           findItem(tree, QStringLiteral("In use"))
               && childTexts(findItem(tree, QStringLiteral("In use"))).last() == QStringLiteral("Fire  (already added)"));
-    check("a relationship with data ((Damage, Left)): no data components — its target is a label",
+    check("a relationship with data ((Damage, Left)): no data components \u2014 its target is a label",
           !findItem(tree, QStringLiteral("Components (carry the data)")));
     check("...tags first, then entities", findItem(tree, QStringLiteral("Tags")) && findItem(tree, QStringLiteral("Entities"))
                                              && tree->indexOfTopLevelItem(findItem(tree, QStringLiteral("Tags")))
@@ -710,7 +710,7 @@ static void testPicker(bool mirrorMode)
     }
     rels = findItem(tree, QStringLiteral("Relationships"));
     dmg = findItem(tree, QStringLiteral("Damage"), rels);
-    check("the open picker shows the new target in place", dmg && childTexts(dmg).contains(QStringLiteral("→ Red")));
+    check("the open picker shows the new target in place", dmg && childTexts(dmg).contains(QStringLiteral("\u2192 Red")));
     check("...keeping the relationship open", dmg && dmg->isExpanded());
     closePopup();
 

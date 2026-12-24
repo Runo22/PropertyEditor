@@ -1,6 +1,7 @@
 #include "rpe/ecs/EntityListWidget.h"
 
 #include "PickerKeys.h"
+#include "rpe/ecs/ComponentScan.h"
 #include "rpe/ecs/RowActions.h"
 #include "rpe/core/TypeBridge.h"
 
@@ -32,16 +33,8 @@ namespace rpe
     namespace
     {
         // Short (unscoped) form of a name: the segment after the last "::".
-        QString shortName(const QString& s)
-        {
-            const int pos = s.lastIndexOf(QStringLiteral("::"));
-            return pos >= 0 ? s.mid(pos + 2) : s;
-        }
-
         // Last scope segment, for either spelling of the separator ("a::b::c" and
-        // "a.b.c" both → "c"). Unlike shortName() above — which stays "::"-only
-        // because it matches component names against flecs paths — this is purely
-        // a DISPLAY shortening, so it may cut at whichever separator the host used.
+        // "a.b.c" both → "c"). Display only.
         QString scopeLeaf(const QString& s)
         {
             const int dc = s.lastIndexOf(QStringLiteral("::"));
@@ -205,7 +198,7 @@ namespace rpe
         layout->addLayout(headerRow);
 
         _filterEdit = new QLineEdit(this);
-        _filterEdit->setPlaceholderText(tr("Filter entities…"));
+        _filterEdit->setPlaceholderText(tr("Filter entities\u2026"));
         _filterEdit->setClearButtonEnabled(true);
         layout->addWidget(_filterEdit);
 
@@ -389,7 +382,7 @@ namespace rpe
         lay->setSpacing(4);
 
         auto* search = new QLineEdit(popup);
-        search->setPlaceholderText(tr("Filter prefabs…"));
+        search->setPlaceholderText(tr("Filter prefabs\u2026"));
         search->setClearButtonEnabled(true);
         lay->addWidget(search);
 
@@ -579,9 +572,42 @@ namespace rpe
         // the required component. Labelled by name / prefab name / id — to match
         // EcsMirror exactly. All world reads happen under the guard; the widget
         // rebuild below does not need it.
-        const QString reqShort = filterByComp ? shortName(_requiredComponent) : QString();
         QVector<QPair<qulonglong, QString>> entries;
         withGuard(_guard, [&] {
+            // The required component by the rule EcsMirror uses (full path, scope
+            // suffix, leaf only for an unscoped name): by the leaf alone,
+            // "game::Stats" also listed the entities with an ai::Stats.
+            flecs::id_t reqId = 0;
+            QString reqLeaf; // an unscoped name no component has: maybe a plain tag entity's
+            if (filterByComp)
+            {
+                const ComponentNameMatch m = matchComponentName(*_world, _requiredComponent);
+                if (m.component.is_valid())
+                {
+                    reqId = m.component.raw_id();
+                }
+                else if (const flecs::entity tag = lookupEntityPath(*_world, _requiredComponent); tag.is_valid())
+                {
+                    reqId = tag.raw_id();
+                }
+                else if (!_requiredComponent.contains(QLatin1Char('.')) && !_requiredComponent.contains(QStringLiteral("::")))
+                {
+                    reqLeaf = _requiredComponent;
+                }
+                else
+                {
+                    return; // a scoped name that names nothing (yet): no entity has it
+                }
+            }
+
+            // What an id says about its entity, once per id: the name work (a path, a
+            // registry lookup) is per component TYPE, not per entity.
+            struct IdFacts
+            {
+                bool bridged = false;
+                bool required = false;
+            };
+            QHash<quint64, IdFacts> facts;
             flecs::query<> q = _world->query_builder().with(flecs::Any).build();
 
             q.each([&](flecs::entity e) {
@@ -590,25 +616,31 @@ namespace rpe
                     return;
                 }
                 bool hasBridged = false;
-                bool hasReq = reqShort.isEmpty();
+                bool hasReq = !filterByComp;
                 e.each([&](flecs::id id) {
                     if (!id.is_entity())
                     {
                         return;
                     }
-                    const char* cn = id.entity().name();
-                    if (!cn || cn[0] == '\0')
+                    auto it = facts.constFind(id.raw_id());
+                    if (it == facts.constEnd())
                     {
-                        return;
+                        IdFacts f;
+                        const flecs::entity comp = id.entity();
+                        const char* cn = comp.name();
+                        if (cn && cn[0] != '\0')
+                        {
+                            const flecs::string fp = comp.path(".", "");
+                            const QString path = fp.c_str() ? QString::fromUtf8(fp.c_str()) : QString();
+                            f.bridged = !isFlecsBuiltinPath(path)
+                                && TypeBridge::resolveByName(path.toUtf8().constData()).is_valid();
+                            f.required = (reqId != 0 && id.raw_id() == reqId)
+                                || (!reqLeaf.isEmpty() && QString::fromUtf8(cn) == reqLeaf);
+                        }
+                        it = facts.insert(id.raw_id(), f);
                     }
-                    if (TypeBridge::resolveByName(cn).is_valid())
-                    {
-                        hasBridged = true;
-                    }
-                    if (!reqShort.isEmpty() && shortName(QString::fromUtf8(cn)) == reqShort)
-                    {
-                        hasReq = true;
-                    }
+                    hasBridged = hasBridged || it->bridged;
+                    hasReq = hasReq || it->required;
                 });
                 if (!hasBridged || !hasReq)
                 {

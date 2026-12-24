@@ -310,10 +310,14 @@ namespace rpe
                 && t != rttr::type::get<long double>();
             if (const QVariant v = value.data(MinRole); v.isValid())
                 f.min = v.toDouble();
-            else if (t == rttr::type::get<unsigned char>() || t == rttr::type::get<unsigned short>())
-                f.min = 0; // (wider unsigned types never make an inline vector)
             if (const QVariant v = value.data(MaxRole); v.isValid())
                 f.max = v.toDouble();
+            if (f.integral) // Min / Max narrow the type's own range, never widen it
+            {
+                const auto [lo, hi] = varedit::integerRange(t);
+                f.min = std::clamp<double>(f.min, lo, hi);
+                f.max = std::clamp<double>(f.max, lo, hi);
+            }
             if (const QVariant v = value.data(StepRole); v.isValid())
                 f.step = v.toDouble();
             if (const QVariant v = value.data(DecimalsRole); v.isValid())

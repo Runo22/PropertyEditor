@@ -110,7 +110,7 @@ static QString groupHeaderFor(const char* tagName, bool groupsBeforeMirror)
         header = top->childCount() > 0 ? top->text(0) : QStringLiteral("<flat>");
         if (top->childCount() > 0)
         {
-            check("  …the group header keeps the host's icon", !top->icon(0).isNull());
+            check("  \u2026the group header keeps the host's icon", !top->icon(0).isNull());
         }
     }
     if (popup)
@@ -134,7 +134,7 @@ int main(int argc, char** argv)
         Fixture fx;
         check("the scoped tag resolves by its full path",
               fx.world.lookup("game::npc::Enemy") == fx.tag);
-        check("…and by its world.use() alias", fx.world.lookup("Enemy") == fx.tag);
+        check("\u2026and by its world.use() alias", fx.world.lookup("Enemy") == fx.tag);
         // Documented limit, so nobody re-reports it as this bug: world.lookup()'s
         // separator is "::" — a dotted spelling is NOT found.
         check("a DOTTED spelling does not resolve (lookup separator is \"::\")",

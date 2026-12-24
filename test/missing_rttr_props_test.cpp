@@ -101,7 +101,7 @@ int main(int argc, char** argv)
     selectEntity(QStringLiteral("WithBare"));
     pump(20);
     check("a property-less component still appears in the component list", cl->count() >= 1);
-    check("...but binds an EMPTY schema → no editors",
+    check("...but binds an EMPTY schema \u2192 no editors",
           browser.propertyEditor()->visibleLeafPaths(false).isEmpty());
 
     // The blank panel EXPLAINS itself rather than being silently empty.

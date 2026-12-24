@@ -131,6 +131,19 @@ namespace rpe
         return v.extract_wrapped_value();
     }
 
+    // RTTR has no public null test that works without the pointee type (can_convert
+    // and rttr::instance dereference it); a pointer variant stores the pointer itself,
+    // so its bits are read as void*.
+    bool TypeRenderer::isNullPointer(const rttr::variant& v)
+    {
+        return v.get_type().is_pointer() && v.get_value<void*>() == nullptr;
+    }
+
+    bool TypeRenderer::isIndirect(rttr::type t)
+    {
+        return t.is_pointer() || (t.is_wrapper() && !OptionalBridge::isOptional(t));
+    }
+
     bool TypeRenderer::isSequential(rttr::type t)
     {
         return rawType(t).is_sequential_container();
@@ -550,7 +563,7 @@ namespace rpe
         void appendSummary(QString& out, const rttr::variant& in, int maxChars, int depth)
         {
             const rttr::variant v = TypeRenderer::unwrap(in);
-            if (!v.is_valid() || OptionalBridge::isOptional(v.get_type()))
+            if (!v.is_valid() || TypeRenderer::isNullPointer(v) || OptionalBridge::isOptional(v.get_type()))
             {
                 out += TypeRenderer::toDisplayString(in); // null pointer, optional: as shown
                 return;

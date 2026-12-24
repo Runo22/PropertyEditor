@@ -303,6 +303,9 @@ namespace rpe
         };
         // Empty text (or entity 0) stops searching.
         void setSearch(qulonglong entity, const QString& text);
+        // Stop that search, unless another one has been set since (a view going away
+        // after its replacement took over).
+        void releaseSearch(qulonglong entity, const QString& text);
         // Start a round now (e.g. right after an edit, to echo it promptly).
         void requestSearchRefresh();
         // The latest complete round, if one finished since the last poll.
@@ -374,7 +377,11 @@ namespace rpe
 
         // ── GUI thread: pinned watches ───────────────────────────────────────────
         // Replace the full pin set (atomic swap; the producer reads it next pump).
-        void setPins(const QVector<PinKey>& pins);
+        // Returns this set's generation, for releasePins.
+        quint64 setPins(const QVector<PinKey>& pins);
+        // A consumer going away: drops the pins / auto-pin rules it set (by the
+        // generations it got back), unless another consumer has set its own since.
+        void releasePins(quint64 pinsGeneration, quint64 autoPinsGeneration);
         // Queue a value edit for a pinned property (applied on the sim thread, like
         // queueEdit but addressed to an explicit entity + component).
         void queuePinEdit(const PinKey& key, rttr::variant value);
@@ -479,6 +486,7 @@ namespace rpe
         std::vector<StructuralEdit> _structurals;
         QVector<PinKey> _pins;
         bool _pinsChanged = false;
+        quint64 _pinsGeneration = 0;
         QVector<AutoPinRule> _autoPins;
         bool _autoPinsChanged = false;
         quint64 _autoPinsGeneration = 0;

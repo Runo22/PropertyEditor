@@ -144,7 +144,7 @@ namespace rpe
             {
                 return invalid;
             }
-            for (const QString& seg : k.path.split(QLatin1Char('.'), Qt::SkipEmptyParts))
+            for (const QString& seg : bridge::splitPath(k.path)) // a key / name may contain a dot
             {
                 if (seg.startsWith(QLatin1Char('['))) // array index / map key — not walked
                 {
@@ -170,7 +170,7 @@ namespace rpe
             {
                 return;
             }
-            const QStringList segs = k.path.split(QLatin1Char('.'), Qt::SkipEmptyParts);
+            const QStringList segs = bridge::splitPath(k.path);
             for (int i = 0; i < segs.size(); ++i)
             {
                 if (segs[i].startsWith(QLatin1Char('[')) || segs[i].startsWith(QLatin1Char('{')))
@@ -557,7 +557,14 @@ namespace rpe
                 if (!note.isEmpty())
                 {
                     QFont nf = option.font;
-                    nf.setPointSizeF(nf.pointSizeF() * 0.9);
+                    if (nf.pointSizeF() > 0) // a style sheet may size fonts in PIXELS (it's -1 then)
+                    {
+                        nf.setPointSizeF(nf.pointSizeF() * 0.9);
+                    }
+                    else if (nf.pixelSize() > 0)
+                    {
+                        nf.setPixelSize(std::max(1, nf.pixelSize() * 9 / 10));
+                    }
                     p->setFont(nf);
                     p->setPen(dim);
                     noteW = QFontMetrics(nf).horizontalAdvance(note) + 12;
@@ -684,6 +691,7 @@ namespace rpe
         {
             _saveSettings();
         }
+        _releaseChannel(); // or the simulation would mirror these pins for nobody
         removeTypeReleaseHandler(_releaseHandle);
         TypeUseScope scope;
         _lastValues.clear();
@@ -845,6 +853,10 @@ namespace rpe
 
     void PinnedPropertiesWidget::setChannel(std::shared_ptr<MirrorChannel> channel)
     {
+        if (channel != _channel)
+        {
+            _releaseChannel();
+        }
         _channel = std::move(channel);
         // Targets belong to the producer they came from: the new one sends its own.
         _autoTargets.clear();
@@ -981,7 +993,15 @@ namespace rpe
     {
         if (_channel)
         {
-            _channel->setPins(pins());
+            _pinsGeneration = _channel->setPins(pins());
+        }
+    }
+
+    void PinnedPropertiesWidget::_releaseChannel()
+    {
+        if (_channel)
+        {
+            _channel->releasePins(_pinsGeneration, _rulesGeneration);
         }
     }
 
@@ -2181,6 +2201,22 @@ namespace rpe
         _viewDirty = false;
         TypeUseScope scope;
         const int scroll = _tree->verticalScrollBar()->value();
+        // The selected row (by its pin), to select again: the tree is rebuilt whenever
+        // a target comes or goes, which must not take the row you're on away from you.
+        QStringList selected; // the clicked cell's pin first, then the row's others
+        int selectedColumn = -1;
+        if (QTreeWidgetItem* cur = _tree->currentItem(); cur && cur->isSelected())
+        {
+            selectedColumn = _tree->currentColumn();
+            for (int c = 1; c < _tree->columnCount(); ++c)
+            {
+                const QString k = cur->data(c, PinKeyRole).toString();
+                if (!k.isEmpty())
+                {
+                    c == selectedColumn ? selected.prepend(k) : selected.append(k);
+                }
+            }
+        }
         _updating = true;
         _tree->clear();
         _cells.clear();
@@ -2379,6 +2415,16 @@ namespace rpe
         {
             expand(_tree->topLevelItem(i));
         }
+        for (const QString& k : std::as_const(selected))
+        {
+            const auto cell = _cells.constFind(k);
+            if (cell != _cells.constEnd())
+            {
+                // Its value cell if that's where you were (columns move with entities).
+                _tree->setCurrentItem(cell->first, selectedColumn > 0 ? cell->second : 0);
+                break;
+            }
+        }
         _updating = false;
         _applyFilter();
         _applyColumnSplit();
@@ -2403,14 +2449,21 @@ namespace rpe
                     any = apply(it->child(i), pass) || any;
                 }
                 show = any;
+                // A match inside a closed group would stay out of sight: open while
+                // filtering, back to how the user left it when the filter goes.
+                const bool closed = _collapsed.contains(it->data(0, PinGroupRole).toString());
+                it->setExpanded(!closed || (any && !text.isEmpty()));
             }
             it->setHidden(!show);
             return show;
         };
+        const bool was = _updating;
+        _updating = true; // opening for the filter isn't the user opening it
         for (int i = 0; i < _tree->topLevelItemCount(); ++i)
         {
             apply(_tree->topLevelItem(i), false);
         }
+        _updating = was;
     }
 
     void PinnedPropertiesWidget::_applyColumnSplit()

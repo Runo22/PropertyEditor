@@ -215,12 +215,12 @@ static void runBrowser(bool mirrorMode)
           }));
     check(tag + "...and none for Health / Transform",
           list->matchCount(QStringLiteral("Health")) == 0 && list->matchCount(QStringLiteral("Transform")) == 0);
-    check(tag + "scope off: the tree still filters only the selected component (Health → nothing)",
+    check(tag + "scope off: the tree still filters only the selected component (Health \u2192 nothing)",
           visibleRows(view).isEmpty() && !ed->model()->isGrouped());
 
     // ── scope ON: grouped matches with values ──────────────────────────────────
     scope->click();
-    check(tag + "scope on → grouped view", ed->model()->isGrouped());
+    check(tag + "scope on \u2192 grouped view", ed->model()->isGrouped());
     check(tag + "every match, grouped by component", waitFor([&] {
               const QStringList rows = visibleRows(view);
               return rows.contains(QStringLiteral("Physics/maxSpeed")) && rows.contains(QStringLiteral("Physics/angularSpeed"))
@@ -293,7 +293,7 @@ static void runBrowser(bool mirrorMode)
               pins.isPinned(static_cast<qulonglong>(player.id()), QStringLiteral("Weapon"), QStringLiteral("projectileSpeed")));
     }
     scope->click();
-    check(tag + "scope off → back to one component: the picked one", !ed->model()->isGrouped()
+    check(tag + "scope off \u2192 back to one component: the picked one", !ed->model()->isGrouped()
               && ed->model()->boundType() == rttr::type::get<Weapon>());
     check(tag + "...with the filter kept and the picked row selected",
           filter->text() == QStringLiteral("speed")

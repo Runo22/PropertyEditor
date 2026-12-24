@@ -226,6 +226,7 @@ namespace rpe
         QModelIndex _indexFromNode(PropertyNode* node, int column = 0) const;
         void _resetRoot();
         void _buildTree(PropertyNode* parent, rttr::type type, const QString& prefix);
+        static bool _nestsTooDeep(const PropertyNode* parent, rttr::type type);
         void _refreshNode(PropertyNode* node, const rttr::variant& val);
         void _refreshSequential(PropertyNode* node, const rttr::variant& val);
         void _rebuildArrayChildren(PropertyNode* node, const rttr::variant& arrayVal);

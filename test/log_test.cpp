@@ -181,15 +181,15 @@ static void testApi()
     check("a handler is set", rpe::hasLogHandler());
     rpe::log(LogLevel::Trace, "rpe.x", "t");
     rpe::log(LogLevel::Debug, "rpe.x", "d");
-    rpe::log(LogLevel::Warning, "rpe.x", QStringLiteral("café ş"));
+    rpe::log(LogLevel::Warning, "rpe.x", QStringLiteral("caf\u00E9 \u015F"));
     rpe::logf(LogLevel::Error, "rpe.y", "%d lines in %s", 12, "caf\xc3\xa9.txt");
     rpe::log(LogLevel::Info, nullptr, "no category");
     const auto g = got();
     check("the handler gets every level, Trace and Debug too",
           g.size() == 5 && g[0].level == LogLevel::Trace && g[1].level == LogLevel::Debug);
     check("...the category and the text as given (non-ASCII too)",
-          g.size() == 5 && g[2].category == "rpe.x" && g[2].text == QStringLiteral("café ş"));
-    check("logf formats printf-style (UTF-8)", g.size() == 5 && g[3].text == QStringLiteral("12 lines in café.txt"));
+          g.size() == 5 && g[2].category == "rpe.x" && g[2].text == QStringLiteral("caf\u00E9 \u015F"));
+    check("logf formats printf-style (UTF-8)", g.size() == 5 && g[3].text == QStringLiteral("12 lines in caf\u00E9.txt"));
     check("no category: \"rpe\"", g.size() == 5 && g[4].category == "rpe");
     check("...and nothing goes to Qt's log", qtGot().empty());
 
@@ -478,7 +478,7 @@ static void testPinList()
         if (m.level == LogLevel::Warning && m.text.startsWith("pins.txt:") && m.text.contains("bad line"))
             ++perLine;
     check("25 malformed lines: 20 of them logged", perLine == 20);
-    check("...then \"and 5 more\"", count("rpe.pinlist", LogLevel::Warning, QStringLiteral("…and 5 more")) == 1);
+    check("...then \"and 5 more\"", count("rpe.pinlist", LogLevel::Warning, QStringLiteral("\u2026and 5 more")) == 1);
 
     // The file goes away: one warning, however often it's reloaded.
     env.save("FlightData.altitude\n");

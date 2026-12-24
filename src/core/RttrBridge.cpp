@@ -4,7 +4,10 @@
 #include "rpe/core/OptionalSupport.h"
 #include "rpe/core/TypeRenderer.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <type_traits>
 
 #include <rttr/enumeration.h>
 #include <rttr/variant_associative_view.h>
@@ -16,9 +19,34 @@ namespace rpe::bridge
     QStringList splitPath(const QString& path)
     {
         QStringList out;
-        for (const QString& seg : path.split(QLatin1Char('.'), Qt::SkipEmptyParts))
+        const int n = path.size();
+        for (int i = 0; i < n;)
         {
-            out.append(seg);
+            // "[key]" / "{name}": one segment even when the key or name has a dot in it
+            // ("speeds.[1.5]", "stats.{front.left}.value") — up to the bracket that
+            // ends a segment.
+            const QChar open = path.at(i);
+            int end = -1;
+            if (open == QLatin1Char('[') || open == QLatin1Char('{'))
+            {
+                const QChar close = open == QLatin1Char('[') ? QLatin1Char(']') : QLatin1Char('}');
+                int at = path.indexOf(close, i + 1);
+                while (at >= 0 && at + 1 < n && path.at(at + 1) != QLatin1Char('.'))
+                {
+                    at = path.indexOf(close, at + 1);
+                }
+                end = at >= 0 ? at + 1 : -1;
+            }
+            if (end < 0)
+            {
+                end = path.indexOf(QLatin1Char('.'), i);
+                end = end < 0 ? n : end;
+            }
+            if (end > i)
+            {
+                out.append(path.mid(i, end - i));
+            }
+            i = end + 1;
         }
         return out;
     }
@@ -78,6 +106,38 @@ namespace rpe::bridge
         // conversion FAILS even though both are 64-bit — and set_value then silently
         // rejects the write. Route integers through to_int64/to_uint64 and cast to the
         // target's precise C++ type instead.
+        // A value T can't hold gives an invalid variant — never a wrapped one (300 into
+        // a uint8_t is not 44).
+        template <class T>
+        rttr::variant exactInteger(const rttr::variant& value)
+        {
+            bool ok = false;
+            if constexpr (std::is_signed_v<T>)
+            {
+                const int64_t v = value.to_int64(&ok);
+                ok = ok && v >= static_cast<int64_t>(std::numeric_limits<T>::min())
+                    && v <= static_cast<int64_t>(std::numeric_limits<T>::max());
+                return ok ? rttr::variant(static_cast<T>(v)) : rttr::variant();
+            }
+            else
+            {
+                const uint64_t v = value.to_uint64(&ok);
+                ok = ok && v <= static_cast<uint64_t>(std::numeric_limits<T>::max());
+                return ok ? rttr::variant(static_cast<T>(v)) : rttr::variant();
+            }
+        }
+
+        template <class T>
+        bool tryExactInteger(const rttr::variant& value, rttr::type raw, rttr::variant& out)
+        {
+            if (raw != rttr::type::get<T>())
+            {
+                return false;
+            }
+            out = exactInteger<T>(value);
+            return true;
+        }
+
         rttr::variant coerceArithmetic(const rttr::variant& valueIn, rttr::type raw)
         {
             using rttr::type;
@@ -111,63 +171,14 @@ namespace rpe::bridge
                 return ok ? rttr::variant(v) : rttr::variant();
             }
 
-            if (raw == type::get<char>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<char>(v)) : rttr::variant();
-            }
-            if (raw == type::get<signed char>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<signed char>(v)) : rttr::variant();
-            }
-            if (raw == type::get<short>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<short>(v)) : rttr::variant();
-            }
-            if (raw == type::get<int>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<int>(v)) : rttr::variant();
-            }
-            if (raw == type::get<long>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<long>(v)) : rttr::variant();
-            }
-            if (raw == type::get<long long>())
-            {
-                const auto v = value.to_int64(&ok);
-                return ok ? rttr::variant(static_cast<long long>(v)) : rttr::variant();
-            }
-            if (raw == type::get<unsigned char>())
-            {
-                const auto v = value.to_uint64(&ok);
-                return ok ? rttr::variant(static_cast<unsigned char>(v)) : rttr::variant();
-            }
-            if (raw == type::get<unsigned short>())
-            {
-                const auto v = value.to_uint64(&ok);
-                return ok ? rttr::variant(static_cast<unsigned short>(v)) : rttr::variant();
-            }
-            if (raw == type::get<unsigned int>())
-            {
-                const auto v = value.to_uint64(&ok);
-                return ok ? rttr::variant(static_cast<unsigned int>(v)) : rttr::variant();
-            }
-            if (raw == type::get<unsigned long>())
-            {
-                const auto v = value.to_uint64(&ok);
-                return ok ? rttr::variant(static_cast<unsigned long>(v)) : rttr::variant();
-            }
-            if (raw == type::get<unsigned long long>())
-            {
-                const auto v = value.to_uint64(&ok);
-                return ok ? rttr::variant(static_cast<unsigned long long>(v)) : rttr::variant();
-            }
-
-            return {};
+            rttr::variant out;
+            (void)(tryExactInteger<char>(value, raw, out) || tryExactInteger<signed char>(value, raw, out)
+                   || tryExactInteger<short>(value, raw, out) || tryExactInteger<int>(value, raw, out)
+                   || tryExactInteger<long>(value, raw, out) || tryExactInteger<long long>(value, raw, out)
+                   || tryExactInteger<unsigned char>(value, raw, out) || tryExactInteger<unsigned short>(value, raw, out)
+                   || tryExactInteger<unsigned int>(value, raw, out) || tryExactInteger<unsigned long>(value, raw, out)
+                   || tryExactInteger<unsigned long long>(value, raw, out));
+            return out;
         }
 
     } // namespace
@@ -301,6 +312,10 @@ namespace rpe::bridge
                 {
                     return false;
                 }
+                if (elem.get_type().is_pointer())
+                {
+                    return true; // an element held by (smart) pointer: edited in place
+                }
                 return view.set_value(idx, elem);
             }
             if (obj.is_associative_container())
@@ -333,7 +348,12 @@ namespace rpe::bridge
                 {
                     return true; // edited in place through the pointee — no re-insert
                 }
-                // The associative view has no set_value: replace = erase + insert.
+                // The associative view has no set_value: replace = erase + insert. A
+                // value of another type (one the map can't hold) would not go back in.
+                if (elem.get_type() != view.get_value_type())
+                {
+                    return false;
+                }
                 view.erase(key);
                 return view.insert(key, elem).second;
             }
@@ -347,6 +367,10 @@ namespace rpe::bridge
             return false;
         }
 
+        if (TypeRenderer::isNullPointer(obj))
+        {
+            return false; // nothing there to write into
+        }
         rttr::instance inst(obj);
         if (isLast)
         {
@@ -465,7 +489,7 @@ namespace rpe::bridge
             else
             {
                 rttr::property p = TypeRenderer::rawType(cur.get_type()).get_property(seg.toStdString());
-                if (!p.is_valid())
+                if (!p.is_valid() || TypeRenderer::isNullPointer(cur))
                 {
                     return {};
                 }

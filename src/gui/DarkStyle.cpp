@@ -9,7 +9,7 @@ namespace rpe
         //   window #232629 · panels #1b1e20 · lines #3a3f44 · text #d6d9dd
         //   accent #2f6fed · muted #9aa0a6
         return QStringLiteral(R"(
-/* ── base ─────────────────────────────────────────────────────────────── */
+/* -- base --------------------------------------------------------------- */
 QWidget {
     background: #232629;
     color: #d6d9dd;
@@ -22,7 +22,7 @@ QToolTip {
     padding: 4px 6px;
 }
 
-/* ── filter fields (entities / components / properties) ───────────────── */
+/* -- filter fields (entities / components / properties) ----------------- */
 QLineEdit {
     background: #1b1e20;
     border: 1px solid #3a3f44;
@@ -33,7 +33,7 @@ QLineEdit {
 }
 QLineEdit:focus { border: 1px solid #2f6fed; }
 
-/* ── combo boxes (the enum editor, the flags editor) ──────────────────── */
+/* -- combo boxes (the enum editor, the flags editor) -------------------- */
 QComboBox {
     background: #1b1e20;
     border: 1px solid #3a3f44;
@@ -76,7 +76,7 @@ QComboBox QAbstractItemView::item:selected {
     color: #ffffff;
 }
 
-/* ── entity + component lists ─────────────────────────────────────────── */
+/* -- entity + component lists ------------------------------------------- */
 QListWidget {
     background: #1b1e20;
     border: 1px solid #3a3f44;
@@ -95,7 +95,7 @@ QListWidget::item:selected {
     color: #ffffff;
 }
 
-/* ── property browser tree ────────────────────────────────────────────── */
+/* -- property browser tree ---------------------------------------------- */
 QTreeView {
     background: #1b1e20;
     alternate-background-color: #202327;
@@ -138,7 +138,7 @@ QHeaderView::section {
     border-bottom: 1px solid #3a3f44;
 }
 
-/* ── buttons ──────────────────────────────────────────────────────────── */
+/* -- buttons ------------------------------------------------------------ */
 /* Keep icon/text padding here so a custom QSS doesn't collapse the spacing
    and misalign the icon (that is the usual cause of the "+ Add" / menu icon
    drift). */
@@ -164,7 +164,7 @@ QPushButton {
 QPushButton:hover { background: #333940; }
 QPushButton:pressed { background: #23272b; }
 
-/* ── file / folder popup menu ─────────────────────────────────────────── */
+/* -- file / folder popup menu ------------------------------------------- */
 QMenu {
     background: #26292d;
     border: 1px solid #3a3f44;
@@ -188,7 +188,7 @@ QMenu::separator {
     margin: 4px 6px;
 }
 
-/* ── add-component popup ──────────────────────────────────────────────── */
+/* -- add-component popup ------------------------------------------------ */
 /* A square panel (no radius) with a matching background, and a flush inner tree,
    so no rounded inner corner shows the panel colour behind it. */
 QFrame#rpeAddPopup {
@@ -203,7 +203,7 @@ QFrame#rpeAddPopup QTreeWidget {
     padding: 0;
 }
 
-/* ── scrollbars ───────────────────────────────────────────────────────── */
+/* -- scrollbars --------------------------------------------------------- */
 QScrollBar:vertical {
     background: transparent;
     width: 10px;
@@ -229,7 +229,7 @@ QScrollBar::handle:horizontal:hover { background: #4a5058; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
-/* ── splitter handle (Wide/Vertical layouts) ─────────────────────────── */
+/* -- splitter handle (Wide/Vertical layouts) --------------------------- */
 QSplitter::handle { background: #3a3f44; }
 QSplitter::handle:horizontal { width: 2px; }
 QSplitter::handle:vertical { height: 2px; }

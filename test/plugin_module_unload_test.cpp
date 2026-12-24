@@ -66,7 +66,7 @@ int main()
 
     for (int cycle = 1; cycle <= 2; ++cycle)
     {
-        printf("── cycle %d: load / use / shutdown / unload ──\n", cycle);
+        printf("\u2500\u2500 cycle %d: load / use / shutdown / unload \u2500\u2500\n", cycle);
         QLibrary lib(pluginPath);
         check("plugin loads", lib.load());
         if (!lib.isLoaded())
@@ -137,7 +137,7 @@ int main()
     // The type is still bridged when its module goes. A late unregisterType must
     // still not crash: it sees RTTR no longer has the type and skips the release
     // (reading the freed type_data to release anything is exactly what would crash).
-    printf("── late unregister: unloaded without shutdown ──\n");
+    printf("\u2500\u2500 late unregister: unloaded without shutdown \u2500\u2500\n");
     {
         QLibrary lib(pluginPath);
         check("plugin loads again", lib.load());

@@ -3,6 +3,7 @@
 #include "rpe/core/EditorHints.h"
 #include "rpe/core/FlagsSupport.h"
 #include "rpe/core/OptionalSupport.h"
+#include "rpe/core/RttrBridge.h"
 #include "rpe/core/TypeRenderer.h"
 #include "rpe/gui/EditorWidgets.h"
 #include "rpe/gui/PropertyModel.h" // Q_DECLARE_METATYPE(rttr::variant)
@@ -21,6 +22,7 @@
 #include <QRegularExpressionValidator>
 #include <QSpinBox>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -100,15 +102,35 @@ namespace rpe::varedit
         // The Slider hint wraps a number's spin box in a SliderEditor — only when
         // there is a real range to slide over (Min AND Max, Max > Min). Without one
         // the hint is ignored and the plain spin box is returned.
-        QWidget* maybeSlider(QAbstractSpinBox* sb, const QString& ed, const EditorHints& hints, QWidget* parent)
+        // (`lo` / `hi`: the ends the spin box really has.)
+        QWidget* maybeSlider(QAbstractSpinBox* sb, double lo, double hi, const QString& ed, const EditorHints& hints, QWidget* parent)
         {
-            if (ed != QLatin1String(editor::Slider) || !hints.min || !hints.max || !(*hints.max > *hints.min))
+            if (ed != QLatin1String(editor::Slider) || !hints.min || !hints.max || !(hi > lo))
             {
                 return sb;
             }
-            return new SliderEditor(sb, *hints.min, *hints.max, hints.step.value_or(0), parent);
+            return new SliderEditor(sb, lo, hi, hints.step.value_or(0), parent);
         }
     } // namespace
+
+    QPair<int, int> integerRange(rttr::type t)
+    {
+        const auto of = [](auto zero) {
+            using Lim = std::numeric_limits<decltype(zero)>;
+            return QPair<int, int>(Lim::min(), Lim::max());
+        };
+        if (t == rttr::type::get<char>())
+            return of(char(0));
+        if (t == rttr::type::get<signed char>())
+            return of(static_cast<signed char>(0));
+        if (t == rttr::type::get<unsigned char>())
+            return of(static_cast<unsigned char>(0));
+        if (t == rttr::type::get<short>())
+            return of(short(0));
+        if (t == rttr::type::get<unsigned short>())
+            return of(static_cast<unsigned short>(0));
+        return of(int(0));
+    }
 
     QWidget* makeEditor(rttr::type t, const QString& ed, const EditorHints& hints, QWidget* parent)
     {
@@ -215,7 +237,7 @@ namespace rpe::varedit
             sb->setDecimals(hints.decimals.value_or(4));
             sb->setRange(hints.min.value_or(-1e15), hints.max.value_or(1e15));
             sb->setSingleStep(hints.step.value_or(0.1));
-            return maybeSlider(sb, ed, hints, parent);
+            return maybeSlider(sb, hints.min.value_or(0), hints.max.value_or(0), ed, hints, parent);
         }
 
         // integral
@@ -236,11 +258,15 @@ namespace rpe::varedit
                 return le;
             }
             auto* sb = new QSpinBox(parent);
-            const int lo = isUnsigned ? 0 : std::numeric_limits<int>::min();
-            sb->setRange(hints.min ? static_cast<int>(*hints.min) : lo,
-                         hints.max ? static_cast<int>(*hints.max) : std::numeric_limits<int>::max());
-            sb->setSingleStep(hints.step ? static_cast<int>(*hints.step) : 1);
-            return maybeSlider(sb, ed, hints, parent);
+            // Min / Max narrow the type's range, never widen it: a value the field
+            // can't hold must not be typeable.
+            const auto [typeLo, typeHi] = integerRange(t);
+            const auto within = [lo = typeLo, hi = typeHi](double v) {
+                return static_cast<int>(std::clamp(v, static_cast<double>(lo), static_cast<double>(hi)));
+            };
+            sb->setRange(hints.min ? within(std::ceil(*hints.min)) : typeLo, hints.max ? within(std::floor(*hints.max)) : typeHi);
+            sb->setSingleStep(hints.step ? static_cast<int>(std::clamp(*hints.step, 1.0, 1e9)) : 1);
+            return maybeSlider(sb, sb->minimum(), sb->maximum(), ed, hints, parent);
         }
 
         return nullptr; // expandable / unsupported types are not inline-editable
@@ -406,7 +432,8 @@ namespace rpe::varedit
             }
             else if (t.is_arithmetic())
             {
-                // Wide-integer editor: parse exactly, never clamp through int.
+                // Wide-integer editor: parse exactly, never clamp through int. A number
+                // the type can't hold is no value (5000000000 for a 32-bit one).
                 bool ok = false;
                 if (isUnsignedIntType(t))
                 {
@@ -423,6 +450,10 @@ namespace rpe::varedit
                     {
                         newVal = static_cast<int64_t>(v);
                     }
+                }
+                if (ok && bridge::coerce(newVal, t).get_type() != t)
+                {
+                    newVal = rttr::variant();
                 }
             }
         }
@@ -604,8 +635,8 @@ namespace rpe::varedit
         {
             return static_cast<float>(value);
         }
-        rttr::variant v = static_cast<int64_t>(std::llround(value));
-        return v.convert(r) ? v : rttr::variant();
+        const rttr::variant v = bridge::coerce(rttr::variant(static_cast<int64_t>(std::llround(value))), r);
+        return v.get_type() == r ? v : rttr::variant();
     }
 
 } // namespace rpe::varedit

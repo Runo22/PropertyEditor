@@ -381,7 +381,27 @@ namespace rpe
                     bestFull = full;
                 }
             }
-            return best.is_valid() ? explain(Via::ShortName, best) : rttr::type::get_by_name(std::string()); // invalid
+            if (best.is_valid())
+            {
+                return explain(Via::ShortName, best);
+            }
+            // …and the leaf as an ALIAS: registerType<T>("TfXform") also finds the
+            // component when it lives in a scope ("game.TfXform").
+            if (const std::string leaf = normalizeScopes(target); leaf != normName)
+            {
+                if (const auto a = r.aliases.find(leaf); a != r.aliases.end())
+                {
+                    if (const auto e = r.map.find(a->second); e != r.map.end())
+                    {
+                        if (why)
+                        {
+                            why->candidates.push_back(e->second.fullName);
+                        }
+                        return explain(Via::ShortName, e->second.type);
+                    }
+                }
+            }
+            return rttr::type::get_by_name(std::string()); // invalid
         }
     } // namespace
 

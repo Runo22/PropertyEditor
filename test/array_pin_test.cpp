@@ -131,7 +131,7 @@ static void testProducer()
     check("a whole array shows its elements", got.value("nums") == "[1, 2, 3]");
     check("a whole element shows its fields", got.value("items.[0]") == "{speed, 4}");
     check("a long array is cut, saying how many are left",
-          got.value("big").startsWith("[5, 5") && got.value("big").contains(QStringLiteral("… +")));
+          got.value("big").startsWith("[5, 5") && got.value("big").contains(QStringLiteral("\u2026 +")));
 
     // Edits through element pins.
     mirror.queuePinEdit(key("Stats", "nums.[1]"), rttr::variant(20.f));
@@ -269,7 +269,7 @@ static void testWidget()
     e.get_mut<Stats>().nums.resize(1);
     e.get_mut<Stats>().counts.erase("b");
     pump();
-    check("a missing element shows —", text("nums.[1]") == QStringLiteral("—") && text("counts.[b]") == QStringLiteral("—"));
+    check("a missing element shows \u2014", text("nums.[1]") == QStringLiteral("\u2014") && text("counts.[b]") == QStringLiteral("\u2014"));
     check("...with no editor", !editable("nums.[1]") && !editable("counts.[b]"));
     check("...and says why", row("nums.[1]") && row("nums.[1]")->toolTip(1).contains(QStringLiteral("Not there")));
     check("...the row stays", pintest::rows(tree).size() == 5);
@@ -386,7 +386,7 @@ static void testGridMenu()
     check("the element pin follows its index after an erase", pinText("items.[1]") == "{maxSpeed, 9}");
     e.get_mut<Stats>().items.resize(1);
     pump(20);
-    check("...and shows — when the index is gone", pinText("items.[1]") == QStringLiteral("—"));
+    check("...and shows \u2014 when the index is gone", pinText("items.[1]") == QStringLiteral("\u2014"));
 
     mirror.detach();
 }

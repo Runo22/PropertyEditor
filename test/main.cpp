@@ -231,7 +231,7 @@ int main(int argc, char* argv[])
     app.setApplicationName(QStringLiteral("rpe demo"));
 
     QMainWindow window;
-    window.setWindowTitle(QStringLiteral("RTTR Property Editor — Demo"));
+    window.setWindowTitle(QStringLiteral("RTTR Property Editor \u2014 Demo"));
     window.resize(1080, 680);
 
     auto* tabs = new QTabWidget(&window);

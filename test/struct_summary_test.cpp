@@ -34,7 +34,7 @@ namespace
         std::pair<int, double> range { 3, 1.5 };
         Wide wide;
         std::string_view label { "hello" };
-        std::wstring title { L"başlık" }; // "başlık" — non-ASCII round-trip
+        std::wstring title { L"ba\u015Fl\u0131k" }; // "başlık" — non-ASCII round-trip
     };
 } // namespace
 
@@ -94,14 +94,14 @@ int main(int argc, char** argv)
 
     // ── wstring: full display + edit support; wstring_view read-only ───────────
     {
-        const std::wstring ws { L"başlık" };
+        const std::wstring ws { L"ba\u015Fl\u0131k" };
         check("wstring renders its text (non-ASCII intact)",
-              rpe::TypeRenderer::toDisplayString(rttr::variant(ws)) == QString::fromUtf8("başlık"));
+              rpe::TypeRenderer::toDisplayString(rttr::variant(ws)) == QString::fromUtf8("ba\u015Fl\u0131k"));
         check("wstring IS inline-editable",
               rpe::TypeRenderer::isInlineEditable(rttr::type::get<std::wstring>()));
-        const std::wstring_view wv { L"görünüm" };
+        const std::wstring_view wv { L"g\u00F6r\u00FCn\u00FCm" };
         check("wstring_view renders its text",
-              rpe::TypeRenderer::toDisplayString(rttr::variant(wv)) == QString::fromUtf8("görünüm"));
+              rpe::TypeRenderer::toDisplayString(rttr::variant(wv)) == QString::fromUtf8("g\u00F6r\u00FCn\u00FCm"));
         check("wstring_view is NOT inline-editable",
               !rpe::TypeRenderer::isInlineEditable(rttr::type::get<std::wstring_view>()));
     }
@@ -179,11 +179,11 @@ int main(int argc, char** argv)
         if (le)
         {
             dlg->setEditorData(le, titleVal);
-            check("editor pre-filled with current text", le->text() == QString::fromUtf8("başlık"));
-            le->setText(QString::fromUtf8("yeni değer"));
+            check("editor pre-filled with current text", le->text() == QString::fromUtf8("ba\u015Fl\u0131k"));
+            le->setText(QString::fromUtf8("yeni de\u011Fer"));
             dlg->setModelData(le, proxy, titleVal);
             check("delegate commit reached the object as wstring",
-                  holder.title == L"yeni değer");
+                  holder.title == L"yeni de\u011Fer");
         }
         delete ed;
     }

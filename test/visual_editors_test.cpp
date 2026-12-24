@@ -202,9 +202,9 @@ int main(int argc, char** argv)
         mouse(vp, QEvent::MouseMove, fov + t, Qt::NoButton, Qt::LeftButton);
         check("crossing the drag threshold doesn't jump the value", cam.fov == 60.0);
         mouse(vp, QEvent::MouseMove, fov + t + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
-        check("dragging right increases the value (60 → 70)", cam.fov == 70.0);
+        check("dragging right increases the value (60 \u2192 70)", cam.fov == 70.0);
         mouse(vp, QEvent::MouseMove, fov + t + QPoint(40, 0), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
-        check("Shift makes it fine (×0.1 → 61)", cam.fov == 61.0);
+        check("Shift makes it fine (\u00D70.1 \u2192 61)", cam.fov == 61.0);
         mouse(vp, QEvent::MouseMove, fov + t + QPoint(4000, 0), Qt::NoButton, Qt::LeftButton);
         check("it stops at the Max hint (120)", cam.fov == 120.0);
         mouse(vp, QEvent::MouseButtonRelease, fov + QPoint(4000, 0), Qt::LeftButton, Qt::NoButton);
@@ -230,9 +230,9 @@ int main(int argc, char** argv)
         mouse(vp, QEvent::MouseButtonPress, samples, Qt::LeftButton, Qt::LeftButton);
         mouse(vp, QEvent::MouseMove, samples + t, Qt::NoButton, Qt::LeftButton);
         mouse(vp, QEvent::MouseMove, samples + t + QPoint(8, 0), Qt::NoButton, Qt::LeftButton);
-        check("an int scrubs in whole steps (4 + 8px/4 → 6)", cam.samples == 6);
+        check("an int scrubs in whole steps (4 + 8px/4 \u2192 6)", cam.samples == 6);
         mouse(vp, QEvent::MouseMove, samples + t + QPoint(9, 0), Qt::NoButton, Qt::LeftButton);
-        check("...and rounds, never fractional (9px → 2.25 steps → still 6)", cam.samples == 6);
+        check("...and rounds, never fractional (9px \u2192 2.25 steps \u2192 still 6)", cam.samples == 6);
         mouse(vp, QEvent::MouseButtonRelease, samples + QPoint(9, 0), Qt::LeftButton, Qt::NoButton);
 
         // Read-only editors don't scrub; nor does a disabled feature.

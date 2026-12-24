@@ -211,6 +211,11 @@ namespace rpe
         _scanStaging.clear();
         _scanVerdict.clear();
         _scanWorkMs = 0.0;
+        // The caches above are what gets published on a CHANGE: a world with no
+        // prefabs / tags / auto-pin targets equals an emptied cache, and the GUI would
+        // keep the old world's lists. Resend them once. (Not the entity list: its cache
+        // is kept, and the scan publishes the difference when it completes.)
+        _resendLists = true;
         ecs_world_t* w = _world;
         if (ecs_stage_is_readonly(w))
         {
@@ -225,11 +230,16 @@ namespace rpe
     void EcsMirror::_installTrampoline(ecs_world_t*, void* ctx)
     {
         auto* c = static_cast<DeferredCtx*>(ctx);
-        // alive==false → the EcsMirror was destroyed before frame-end; do not
-        // touch it. Else, skip if it was detached (or already installed) meanwhile.
-        if (c->alive->alive.load(std::memory_order_acquire) && c->self->_world && !c->self->_haveSystem)
         {
-            c->self->_install();
+            // Under the pump lock, like every other entry from the world: detach() and
+            // the destructor (any thread) take it to wait this out.
+            std::lock_guard<std::mutex> lk(c->alive->pumpMutex);
+            // alive==false → the EcsMirror was destroyed before frame-end; do not
+            // touch it. Else, skip if it was detached (or already installed) meanwhile.
+            if (c->alive->alive.load(std::memory_order_acquire) && c->self->_world && !c->self->_haveSystem)
+            {
+                c->self->_install();
+            }
         }
         delete c;
     }
@@ -247,16 +257,15 @@ namespace rpe
         // runs but no-ops (it checks `alive` under the same lock before touching
         // `this`), costing nothing per frame; the world reaps it at fini, or attach()
         // revives it (the system has a fixed name, so there is only ever one).
+        //
+        // Under the pump lock (both pump modes and the deferred install take it): no
+        // pump is running, so sim-thread state can be dropped from any thread.
+        std::lock_guard<std::mutex> lk(_alive->pumpMutex);
+        if (_haveSystem || _haveQuery)
         {
-            // Under the pump lock (both pump modes take it): no pump is running, so
-            // the search round (sim-thread state) can be dropped from any thread.
-            std::lock_guard<std::mutex> lk(_alive->pumpMutex);
-            if (_haveSystem || _haveQuery)
-            {
-                _alive->alive.store(false, std::memory_order_release);
-            }
-            _search = {};
+            _alive->alive.store(false, std::memory_order_release);
         }
+        _search = {};
         // Drop our handles WITHOUT calling into the world (forgetHandle), so this is
         // safe even if the world is already gone or owned by another (busy) thread.
         // Plain assignment is not: flecs >= 4.2 finalises the query on overwrite.
@@ -438,8 +447,8 @@ namespace rpe
 
     void EcsMirror::setScanIntervalsMs(int entityListMs, int catalogMs)
     {
-        _entityScanGap = std::chrono::duration<double>(entityListMs > 0 ? entityListMs / 1000.0 : 0.0);
-        _catalogScanGap = std::chrono::duration<double>(catalogMs > 0 ? catalogMs / 1000.0 : 0.0);
+        _entityScanGapSec.store(entityListMs > 0 ? entityListMs / 1000.0 : 0.0, std::memory_order_relaxed);
+        _catalogScanGapSec.store(catalogMs > 0 ? catalogMs / 1000.0 : 0.0, std::memory_order_relaxed);
     }
 
     bool EcsMirror::_rateAllows()
@@ -461,15 +470,11 @@ namespace rpe
 
     void EcsMirror::pump()
     {
-        if (!_world)
-        {
-            return;
-        }
         // Same synchronisation as the registered system: hold the pump lock so a
         // concurrent detach()/destructor on another thread waits this out and never
         // marks the mirror dead mid-pump. Call this once per loop, AFTER progress().
         std::lock_guard<std::mutex> lk(_alive->pumpMutex);
-        if (!_alive->alive.load(std::memory_order_acquire) || !_rateAllows())
+        if (!_world || !_alive->alive.load(std::memory_order_acquire) || !_rateAllows())
         {
             return;
         }
@@ -522,6 +527,7 @@ namespace rpe
                     if (cd && cd->size > 0)
                     {
                         compId = id.raw_id();
+                        type = resolveComponentType(compKey, cd->size);
                         found = true;
                     }
                 }
@@ -530,7 +536,6 @@ namespace rpe
             {
                 return false;
             }
-            type = TypeBridge::resolveByName(compKey.toUtf8().constData());
         }
         if (!type.is_valid() || type == rttr::type::get<void>())
         {
@@ -784,25 +789,22 @@ namespace rpe
             }
             else // RemoveComponent (by name)
             {
-                // Collect matches FIRST, then remove: e.remove() moves the entity to a
-                // new table, so removing inside e.each() (which iterates the current
+                // Collected FIRST, then removed: e.remove() moves the entity to a new
+                // table, so removing inside e.each() (which iterates the current
                 // table's type) would corrupt the walk and could drop the wrong id.
-                std::vector<flecs::id_t> toRemove;
-                e.each([&](flecs::id id) {
-                    if (!id.is_entity())
-                    {
-                        return;
-                    }
-                    const char* cn = id.entity().name();
-                    if (cn && s.component == QString::fromUtf8(cn))
-                    {
-                        toRemove.push_back(id.raw_id());
-                    }
-                });
-                for (const flecs::id_t rid : toRemove)
+                const std::vector<flecs::id_t> named = componentsNamed(e, s.component);
+                if (named.size() == 1)
                 {
-                    e.remove(rid);
+                    e.remove(named.front());
                     structuralApplied = true;
+                }
+                else if (named.size() > 1)
+                {
+                    // Removing them all would destroy data nobody pointed at.
+                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror",
+                              "remove component \"%s\": %d components of the entity have that short name - none was removed. "
+                              "Give the full path (or remove by id).",
+                              qPrintable(s.component), static_cast<int>(named.size()));
                 }
             }
         }
@@ -872,6 +874,11 @@ namespace rpe
         {
             _lastValueStr.clear();
             _ch->publishEntities(_lastEntities);
+        }
+        const bool resend = in.resync || _resendLists;
+        _resendLists = false;
+        if (resend)
+        {
             _ch->publishComponentRows(_lastCompRows);
             _ch->publishCatalogEntries(_lastCatalog);
             _ch->publishPrefabs(_lastPrefabs);
@@ -902,9 +909,10 @@ namespace rpe
         // full scan interval — there's nothing to fall back on to force a rescan here.
         // Cheap in this state: a filtered query visits ~nothing, and an empty result
         // appends nothing; capped at 10 Hz so it never becomes a per-frame full scan.
-        const auto effGap = (_lastEntities.isEmpty() && _entityScanGap.count() > 0.1)
+        const std::chrono::duration<double> entityScanGap { _entityScanGapSec.load(std::memory_order_relaxed) };
+        const auto effGap = (_lastEntities.isEmpty() && entityScanGap.count() > 0.1)
             ? std::chrono::duration<double>(0.1)
-            : _entityScanGap;
+            : entityScanGap;
         const bool scanDue = requiredChanged || structuralApplied
             || (scanNow - _lastEntityScan >= effGap);
 
@@ -971,7 +979,7 @@ namespace rpe
                         _warnedRequired = required;
                         if (m.ambiguous())
                         {
-                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" matches %d components (%s) — using \"%s\". "
+                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" matches %d components (%s) \u2014 using \"%s\". "
                                      "Give the full path to choose.",
                                      qPrintable(required), static_cast<int>(m.candidates.size()),
                                      qPrintable(m.candidates.join(QStringLiteral(", "))),
@@ -979,7 +987,7 @@ namespace rpe
                         }
                         else
                         {
-                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" not found in the world — the entity list "
+                            rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "required component \"%s\" not found in the world \u2014 the entity list "
                                      "stays empty until it is registered.%s",
                                      qPrintable(required),
                                      required.contains(QLatin1Char('.')) || required.contains(QStringLiteral("::"))
@@ -1023,6 +1031,7 @@ namespace rpe
                     {
                         if (_scanIds.size() >= kMaxSnapshot)
                         {
+                            it.fini(); // left unfinished on purpose; flecs calls it a leak
                             return;
                         }
                         _scanIds.push_back(it.entity(i).id());
@@ -1221,7 +1230,8 @@ namespace rpe
         // second argument) — plus an immediate rescan on a structural edit or a
         // change of group tags.
         const bool scanPrefabs = structuralApplied || groupsChanged || in.catalogRefresh
-            || (scanNow - _lastCatalogScan >= _catalogScanGap);
+            || (scanNow - _lastCatalogScan
+                >= std::chrono::duration<double>(_catalogScanGapSec.load(std::memory_order_relaxed)));
         if (scanPrefabs)
         {
             _lastCatalogScan = scanNow;
@@ -1250,7 +1260,7 @@ namespace rpe
                     // as "grouping is broken" rather than "this name is wrong".
                     // lookup()'s separator is "::" — a dotted spelling never matches.
                     _unresolvedGroups.insert(g);
-                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "prefab group tag \"%s\" not found in the world — those prefabs "
+                    rpe::logf(rpe::LogLevel::Warning, "rpe.mirror", "prefab group tag \"%s\" not found in the world \u2014 those prefabs "
                              "stay ungrouped. Pass the tag's full path (\"game::npc::Enemy\") or a "
                              "world.use() alias; a dotted path is not resolved.",
                              qPrintable(g));
@@ -1320,13 +1330,13 @@ namespace rpe
                              "itself (instances inherit it through is_a).",
                              qPrintable(gname), prefabs.size(),
                              onInstances ? " It IS on " : "",
-                             onInstances ? qPrintable(QStringLiteral("%1 non-prefab entit%2 — added to the "
+                             onInstances ? qPrintable(QStringLiteral("%1 non-prefab entit%2 \u2014 added to the "
                                                                     "instances instead of the prefab?")
                                                           .arg(onInstances)
                                                           .arg(onInstances == 1 ? "y" : "ies"))
                                          : "",
                              (asRelation || asTarget)
-                                 ? " A prefab uses it as a PAIR, not a plain tag — a pair id is not "
+                                 ? " A prefab uses it as a PAIR, not a plain tag \u2014 a pair id is not "
                                    "the tag id, so it cannot match."
                                  : "");
                 }
@@ -1351,11 +1361,11 @@ namespace rpe
         if (in.autoPinsChanged || !_autoRules.isEmpty() || !_autoTargets.isEmpty())
         {
             const auto now = std::chrono::steady_clock::now();
-            if (in.autoPinsChanged || in.resync || now >= _autoNext)
+            if (in.autoPinsChanged || resend || now >= _autoNext)
             {
                 _autoNext = now + std::chrono::milliseconds(250);
                 QVector<MirrorChannel::AutoPinTarget> targets = _resolveAutoPins(world);
-                if (in.autoPinsChanged || in.resync || targets != _autoTargets)
+                if (in.autoPinsChanged || resend || targets != _autoTargets)
                 {
                     _autoTargets = std::move(targets);
                     _ch->publishAutoPinTargets(_autoTargets, _autoGeneration);
@@ -1403,6 +1413,13 @@ namespace rpe
             // AND RTTR type are cached by name — resolveByName takes a registry
             // mutex + string work, far too heavy per pin per pump. A stale id
             // (dead/re-created component entity) re-resolves once.
+            // By the component's own path, not the pin's spelling of it: the two agree
+            // for a listed component, and a leaf name must not pick another's type.
+            const auto typeOfComponent = [](const flecs::entity& comp) {
+                const flecs::Component* cd = comp.try_get<flecs::Component>();
+                const flecs::string p = comp.path(".", "");
+                return resolveComponentType(p.c_str() ? QString::fromUtf8(p.c_str()) : QString(), cd ? cd->size : 0);
+            };
             const auto resolvePin = [&](const MirrorChannel::PinKey& k, void*& ptrOut, rttr::type& tOut, uint64_t& cidOut) -> bool {
                 flecs::entity pe = world.entity(k.entity);
                 if (!pe.is_alive())
@@ -1426,7 +1443,8 @@ namespace rpe
                             return false;
                         }
                         const flecs::string tp = world.entity(tid).path(".", "");
-                        pr.rtype = TypeBridge::resolveByName(tp.c_str() ? tp.c_str() : "");
+                        const flecs::Component* pcd = world.entity(tid).try_get<flecs::Component>();
+                        pr.rtype = resolveComponentType(tp.c_str() ? QString::fromUtf8(tp.c_str()) : QString(), pcd ? pcd->size : 0);
                         pr.compId = k.rawId;
                         if (pr.rtype.is_valid() && pr.rtype != rttr::type::get<void>())
                         {
@@ -1464,14 +1482,14 @@ namespace rpe
                         return false;
                     }
                     pr.compId = comp.raw_id();
-                    pr.rtype = TypeBridge::resolveByName(k.component.toUtf8().constData());
+                    pr.rtype = typeOfComponent(comp);
                     _pinRt.insert(k.component, pr);
                 }
                 else if (!pr.rtype.is_valid())
                 {
                     // Never cache an invalid type: the bridge registration may land
                     // after the pin was created (plugin load order) — retry.
-                    pr.rtype = TypeBridge::resolveByName(k.component.toUtf8().constData());
+                    pr.rtype = typeOfComponent(world.entity(pr.compId));
                     if (pr.rtype.is_valid())
                     {
                         _pinRt.insert(k.component, pr);
@@ -1727,7 +1745,8 @@ namespace rpe
                         const flecs::entity typeEnt = world.entity(tid);
                         const flecs::string tp = typeEnt.path(".", "");
                         const QString typePath = tp.c_str() ? QString::fromUtf8(tp.c_str()) : QString();
-                        const rttr::type rt = TypeBridge::resolveByName(typePath.toUtf8().constData());
+                        const flecs::Component* pcd = typeEnt.try_get<flecs::Component>();
+                        const rttr::type rt = resolveComponentType(typePath, pcd ? pcd->size : 0);
                         if (rt.is_valid())
                         {
                             MirrorChannel::ComponentRow row { relPath, target,
@@ -1774,7 +1793,7 @@ namespace rpe
                 // which is unique even when two components share a leaf name. The GUI
                 // displays the leaf; resolveByName matches the path exactly against
                 // the RTTR full name.
-                const rttr::type dt = TypeBridge::resolveByName(qn.toUtf8().constData());
+                const rttr::type dt = resolveComponentType(qn, cd->size);
                 if (!dt.is_valid())
                 {
                     return; // data component without a bridge → not inspectable, hidden
@@ -1915,6 +1934,10 @@ namespace rpe
             if (i == 0)
             {
                 cur = TypeRenderer::unwrap(p.get_value(root));
+            }
+            else if (TypeRenderer::isNullPointer(cur))
+            {
+                return {};
             }
             else
             {
@@ -2094,7 +2117,7 @@ namespace rpe
                 {
                     return;
                 }
-                const rttr::type t = TypeBridge::resolveByName(dot.c_str());
+                const rttr::type t = resolveComponentType(path, cd->size);
                 if (!t.is_valid())
                 {
                     return;

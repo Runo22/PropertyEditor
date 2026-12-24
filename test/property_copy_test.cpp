@@ -115,7 +115,7 @@ int main(int argc, char** argv)
     clip->clear();
     triggerInMenu(QStringLiteral("Copy value"));
     QMetaObject::invokeMethod(&editor, "_onContextMenu", Qt::DirectConnection, Q_ARG(QPoint, activePos));
-    check("Copy value works on another row (bool → 'true')", clip->text() == QStringLiteral("true"));
+    check("Copy value works on another row (bool \u2192 'true')", clip->text() == QStringLiteral("true"));
 
     printf(g_fails ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", g_fails);
     return g_fails ? 1 : 0;

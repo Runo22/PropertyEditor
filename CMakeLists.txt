@@ -277,6 +277,9 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
     add_executable(rpe_entity_selection_stability_test test/entity_selection_stability_test.cpp)
     target_link_libraries(rpe_entity_selection_stability_test PRIVATE rpe_gui)
 
+    add_executable(rpe_pinned_view_test test/pinned_view_test.cpp)
+    target_link_libraries(rpe_pinned_view_test PRIVATE rpe_gui)
+
     add_executable(rpe_pin_cleanup_test test/pin_cleanup_test.cpp)
     target_link_libraries(rpe_pin_cleanup_test PRIVATE rpe_gui)
 
@@ -503,6 +506,15 @@ if(RPE_WITH_FLECS AND RPE_BUILD_DEMO)
 
     add_executable(rpe_review_fixes_test test/review_fixes_test.cpp)
     target_link_libraries(rpe_review_fixes_test PRIVATE rpe_gui)
+
+    add_executable(rpe_value_safety_test test/value_safety_test.cpp)
+    target_link_libraries(rpe_value_safety_test PRIVATE rpe_gui)
+
+    add_executable(rpe_component_identity_test test/component_identity_test.cpp)
+    target_link_libraries(rpe_component_identity_test PRIVATE rpe_gui)
+
+    add_executable(rpe_mirror_handover_test test/mirror_handover_test.cpp)
+    target_link_libraries(rpe_mirror_handover_test PRIVATE rpe_gui)
 
     add_executable(rpe_search_all_test test/search_all_test.cpp)
     target_link_libraries(rpe_search_all_test PRIVATE rpe_gui)

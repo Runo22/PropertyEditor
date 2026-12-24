@@ -205,10 +205,10 @@ static void testMarking()
     check("template mark covers an instantiation", fieldsOf(rttr::type::get<NV<StatKind, float>>()) == "name/value");
     check("...every one", fieldsOf(rttr::type::get<NV<const char*, int>>()) == "name/value"
                               && fieldsOf(rttr::type::get<NV<QString, double>>()) == "name/value");
-    check("a namespaced template by its short name (\"Stat\" → game::Stat<…>)",
+    check("a namespaced template by its short name (\"Stat\" \u2192 game::Stat<\u2026>)",
           fieldsOf(rttr::type::get<game::Stat<std::string, int>>()) == "name/value");
     check("per type: a type without metadata", fieldsOf(rttr::type::get<Getter>()) == "name/value");
-    check("not marked → empty", fieldsOf(rttr::type::get<Unmarked>()) == "/");
+    check("not marked \u2192 empty", fieldsOf(rttr::type::get<Unmarked>()) == "/");
 
     // An instantiation registered AFTER the template was marked.
     {
@@ -649,7 +649,7 @@ static void testBrowser(bool mirrorMode)
     auto& st = e.get_mut<Comp>().stats;
     st.erase(std::remove_if(st.begin(), st.end(), [](const auto& s) { return s.name == "armor"; }), st.end());
     e.modified<Comp>();
-    check(tag + "erased: the pin shows —", waitFor([&] { return pinText("Comp.stats.armor") == QStringLiteral("—"); }));
+    check(tag + "erased: the pin shows \u2014", waitFor([&] { return pinText("Comp.stats.armor") == QStringLiteral("\u2014"); }));
     e.get_mut<Comp>().stats.push_back({ "armor", 11.f });
     e.modified<Comp>();
     check(tag + "added back (elsewhere): the pin is back", waitFor([&] { return pinText("Comp.stats.armor") == "11"; }));

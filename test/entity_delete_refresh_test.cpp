@@ -121,7 +121,7 @@ int main(int argc, char** argv)
         .destruct(); // destroy Core (the only remaining, selected entity)
     pump(20);
     check("deleting the last entity empties the list", elist->count() == 0);
-    check("empty list → component panel cleared", clist->count() == 0);
+    check("empty list \u2192 component panel cleared", clist->count() == 0);
 
     world.entity("Fresh").set<Aaa>({ 7 });
     pump(25); // ~200ms: the eager empty-state scan (≤100ms) must catch it

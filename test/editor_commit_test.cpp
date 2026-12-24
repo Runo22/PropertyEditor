@@ -206,13 +206,13 @@ int main(int argc, char** argv)
             auto* fe = qobject_cast<rpe::FilePathEditor*>(w);
             return fe ? static_cast<int>(fe->mode()) : -1;
         };
-        check("editor::Color on a string → colour picker", qobject_cast<rpe::ColorEditor*>(editorFor("tint")) != nullptr);
-        check("editor::Multiline on a string → multi-line text", qobject_cast<QPlainTextEdit*>(editorFor("notes")) != nullptr);
-        check("editor::FilePath on a string → open-file picker",
+        check("editor::Color on a string \u2192 colour picker", qobject_cast<rpe::ColorEditor*>(editorFor("tint")) != nullptr);
+        check("editor::Multiline on a string \u2192 multi-line text", qobject_cast<QPlainTextEdit*>(editorFor("notes")) != nullptr);
+        check("editor::FilePath on a string \u2192 open-file picker",
               mode(editorFor("mesh")) == static_cast<int>(rpe::FilePathEditor::Mode::OpenFile));
-        check("editor::SaveFile on a string → save-file picker",
+        check("editor::SaveFile on a string \u2192 save-file picker",
               mode(editorFor("output")) == static_cast<int>(rpe::FilePathEditor::Mode::SaveFile));
-        check("editor::Directory on a string → folder picker",
+        check("editor::Directory on a string \u2192 folder picker",
               mode(editorFor("folder")) == static_cast<int>(rpe::FilePathEditor::Mode::Directory));
     }
 

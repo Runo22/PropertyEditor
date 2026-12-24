@@ -164,7 +164,7 @@ int main(int argc, char** argv)
               (lw->item(1)->flags() & Qt::ItemIsSelectable)
                   && lw->item(1)->data(Qt::UserRole).toString() == QStringLiteral("Damage (Fire)"));
         check("tag row is not selectable", !(lw->item(2)->flags() & Qt::ItemIsSelectable));
-        check("pair row displays Rel → Target", lw->item(3)->text().contains(QStringLiteral("Bob")));
+        check("pair row displays Rel \u2192 Target", lw->item(3)->text().contains(QStringLiteral("Bob")));
     }
 
     mirror.detach();

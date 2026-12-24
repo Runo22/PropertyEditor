@@ -25,15 +25,6 @@ namespace rpe
     namespace
     {
 
-        // True for a variant holding a null raw pointer of any type. RTTR has no
-        // public null test that works without the pointee type (can_convert and
-        // rttr::instance dereference it); a pointer variant stores the pointer
-        // itself, so its bits are read as void*.
-        bool isNullPointer(const rttr::variant& v)
-        {
-            return v.get_type().is_pointer() && v.get_value<void*>() == nullptr;
-        }
-
         // RTTR has no public default/invalid property constructor; querying a missing
         // property on `void` yields a copyable invalid property we use as a sentinel.
         // Joins a group key to a row path (grouped view). A control character: it can't
@@ -347,6 +338,23 @@ namespace rpe
         return node;
     }
 
+    // A type that contains itself — through a pointer, the only way it can — gets rows
+    // down to kMaxSelfNesting levels of it; the next one is a plain row.
+    bool PropertyModel::_nestsTooDeep(const PropertyNode* parent, rttr::type type)
+    {
+        if (!TypeRenderer::isIndirect(type))
+        {
+            return false;
+        }
+        const rttr::type raw = TypeRenderer::rawType(type);
+        int same = 0;
+        for (const PropertyNode* n = parent; n; n = n->parent())
+        {
+            same += TypeRenderer::rawType(n->type()) == raw ? 1 : 0;
+        }
+        return same >= TypeRenderer::kMaxSelfNesting;
+    }
+
     void PropertyModel::_buildTree(PropertyNode* parent, rttr::type type, const QString& prefix)
     {
         for (auto& prop : TypeRenderer::rawType(type).get_properties())
@@ -358,7 +366,8 @@ namespace rpe
             const rttr::type pt = prop.get_type();
 
             auto* node = new PropertyNode(name, path, pt, prop, parent);
-            node->setExpandable(TypeRenderer::isExpandable(pt));
+            const bool expand = TypeRenderer::isExpandable(pt) && !_nestsTooDeep(parent, pt);
+            node->setExpandable(expand);
 
             if (const QString label = metaString(prop, hint::Label); !label.isEmpty())
             {
@@ -370,7 +379,7 @@ namespace rpe
 
             // Nested structs are expanded at schema time; sequential containers are
             // expanded lazily on first refresh (size is data-dependent).
-            if (!TypeRenderer::isSequential(pt) && TypeRenderer::isExpandable(pt))
+            if (expand && !TypeRenderer::isSequential(pt))
             {
                 _buildTree(node, pt, path);
             }
@@ -460,7 +469,7 @@ namespace rpe
             // to read: its children get "no value", as reading through it would give
             // — without building an rttr::instance on it (that binds a reference to
             // the null pointee).
-            const bool isNull = isNullPointer(val);
+            const bool isNull = TypeRenderer::isNullPointer(val);
             rttr::variant mutableParent = isNull ? rttr::variant() : val;
             rttr::instance nested(mutableParent);
             const auto read = [&](PropertyNode* n) { return isNull ? rttr::variant() : n->prop().get_value(nested); };
@@ -613,7 +622,7 @@ namespace rpe
         if (newSz > 0)
         {
             beginInsertRows(nodeIdx, 0, newSz - 1);
-            const bool expand = TypeRenderer::isExpandable(valueType);
+            const bool expand = TypeRenderer::isExpandable(valueType) && !_nestsTooDeep(node, valueType);
             for (int i = 0; i < newSz; ++i)
             {
                 const QString elemName = QLatin1Char('[') + entries[i].first + QLatin1Char(']');
@@ -825,7 +834,7 @@ namespace rpe
         {
             beginInsertRows(nodeIdx, 0, newSz - 1);
             const rttr::type elemType = view.get_value_type();
-            const bool expand = TypeRenderer::isExpandable(elemType);
+            const bool expand = TypeRenderer::isExpandable(elemType) && !_nestsTooDeep(node, elemType);
             const NamedElement named = namedElement(elemType); // one row per element, by name
             for (int i = 0; i < newSz; ++i)
             {
@@ -1234,7 +1243,7 @@ namespace rpe
             }
             else
             {
-                parts << QStringLiteral("…");
+                parts << QStringLiteral("\u2026");
             }
         }
         if (!anyValue)
@@ -1244,7 +1253,7 @@ namespace rpe
         QString s = QLatin1Char('[') + parts.join(QStringLiteral(", ")) + QLatin1Char(']');
         if (s.size() > 44)
         {
-            s = s.left(42) + QStringLiteral("…]");
+            s = s.left(42) + QStringLiteral("\u2026]");
         }
         return s;
     }
@@ -1613,7 +1622,7 @@ namespace rpe
             }
             if (node->hasLocalEdit())
             {
-                return QStringLiteral("Local edit (draft, not applied) — right-click to reset to live");
+                return QStringLiteral("Local edit (draft, not applied) \u2014 right-click to reset to live");
             }
             if (!node->tooltip().isEmpty())
             {

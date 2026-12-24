@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPair>
 #include <QString>
 #include <QWidget>
 
@@ -35,6 +36,10 @@ namespace rpe::varedit
         std::optional<int> decimals;
         bool flags = false; // enum is a bitmask (use FlagsEditor instead of a combo)
     };
+
+    // The range of an integer type, as far as a spin box (int) can go: 0 … 255 for
+    // uint8_t. The types wider than int get a line edit instead (see makeEditor).
+    QPair<int, int> integerRange(rttr::type t);
 
     // Build the editor widget for a leaf of declared type `t` with the given editor
     // hint (an rpe::editor::* string, or empty). Returns nullptr for expandable /

@@ -68,7 +68,7 @@ namespace rpe
             {
                 return rttr::instance();
             }
-            void* p = _selectedEntity.get_mut(ci.id.raw_id());
+            void* p = _selectedEntity.try_get_mut(ci.id.raw_id()); // null, not an assert, if removed
             if (!p)
             {
                 return rttr::instance();
@@ -207,27 +207,68 @@ namespace rpe
 
     void EntityComponentBrowser::setWorld(flecs::world* world)
     {
-        // Leave mirror mode if it was active (the two modes are exclusive).
-        if (_channel)
-        {
-            _channel.reset();
-            _mirrorTimer->stop();
-            _propertyEditor->setEditSink({});
-            _writeCheck->setVisible(true);
-        }
-
-        // Clear the panels BEFORE handing the world to the list: the list auto-selects
+        // Empty the panels BEFORE handing the world to the list: the list auto-selects
         // its top entity, which fills the component panel through _onEntitySelected.
-        // Clearing afterwards left that entity highlighted with an empty panel — and
-        // clicking it again changed nothing (it was already current).
+        // (And with the rows of the old world / mirror still in it, an entity with the
+        // same id would stay selected without a signal: highlighted, panels empty.)
+        _clearPanels();
+        // Leave mirror mode if it was active (the two modes are exclusive).
+        _leaveMirrorMode();
+
         _world = world;
-        _liveTimer->stop();
         _catalog.clear(); // rebuilt from this world when the Add picker opens
         _updateAddable();
-        _componentList->clearEntity();
-        _propertyEditor->unbind();
         _entityList->setWorld(world);
         _applyEntityFilter(); // re-apply the configured filter to the new mode
+    }
+
+    void EntityComponentBrowser::_clearPanels()
+    {
+        // The old world may be gone already: drop the handle before anything asks it.
+        _selectedEntity = {};
+        _entityList->setWorld(nullptr);
+        _entityList->setEntries({}); // deselects → _onEntityDeselected, if one was selected
+        _entityList->setAddablePrefabs({});
+        if (_mirrorEntity != 0)
+        {
+            _onEntityDeselected(); // selected, but not (any more) by the list
+        }
+        _liveTimer->stop();
+        _componentList->clearEntity();
+        _propertyEditor->unbind();
+    }
+
+    void EntityComponentBrowser::_leaveMirrorMode()
+    {
+        if (!_channel)
+        {
+            return;
+        }
+        _releaseChannel();
+        _channel.reset();
+        _mirrorTimer->stop();
+        _mirrorTargets.clear();
+        _propertyEditor->setEditSink({});
+        // Mirror mode ran the editor on drafts; back to what the toggle says.
+        _writeCheck->setVisible(true);
+        _propertyEditor->setEditPolicy(_writeCheck->isChecked() ? EditPolicy::WriteBack : EditPolicy::LocalEdit);
+        if (_pinWidget)
+        {
+            _pinWidget->setChannel(nullptr); // pins are mirror-only
+        }
+        _propertyEditor->setPinningEnabled(false);
+        _refreshPinnedTint();
+    }
+
+    void EntityComponentBrowser::_releaseChannel()
+    {
+        // Or the simulation would go on mirroring and searching for nobody. (A view
+        // that took over meanwhile sends its interest again on every poll.)
+        if (_channel)
+        {
+            _channel->clearInterest();
+            _channel->releaseSearch(_mirrorEntity, _searchText);
+        }
     }
 
     void EntityComponentBrowser::setLiveUpdateIntervalMs(int ms)
@@ -301,7 +342,10 @@ namespace rpe
     void EntityComponentBrowser::setEditPolicy(EditPolicy p)
     {
         _settings.editPolicy = p;
-        _propertyEditor->setEditPolicy(p);
+        if (!_channel) // mirror mode edits through the channel: applied when it's left
+        {
+            _propertyEditor->setEditPolicy(p);
+        }
         _writeCheck->setChecked(p == EditPolicy::WriteBack);
     }
 
@@ -498,10 +542,10 @@ namespace rpe
         else if (_world)
         {
             withGuard(_guard, [&] {
-                flecs::entity e = _world->entity(static_cast<flecs::entity_t>(entityId));
-                if (e.is_alive())
+                // The id is from the list: gone meanwhile, maybe.
+                if (ecs_is_valid(_world->c_ptr(), static_cast<ecs_entity_t>(entityId)))
                 {
-                    e.destruct();
+                    _world->entity(static_cast<flecs::entity_t>(entityId)).destruct();
                 }
             });
         }
@@ -527,6 +571,10 @@ namespace rpe
             // since flecs aborts on duplicate names. Mirror mode does the same on the
             // sim thread (EcsMirror).
             withGuard(_guard, [&] {
+                if (!ecs_is_valid(_world->c_ptr(), static_cast<ecs_entity_t>(prefabId)))
+                {
+                    return; // the prefab is gone (is_a on it would assert)
+                }
                 flecs::entity prefab = _world->entity(static_cast<flecs::entity_t>(prefabId));
                 flecs::entity ne = _world->entity().is_a(static_cast<flecs::entity_t>(prefabId));
                 const char* pn = prefab.name();
@@ -604,11 +652,16 @@ namespace rpe
 
     void EntityComponentBrowser::_onWriteToggled(bool on)
     {
-        _propertyEditor->setEditPolicy(on ? EditPolicy::WriteBack : EditPolicy::LocalEdit);
+        _settings.editPolicy = on ? EditPolicy::WriteBack : EditPolicy::LocalEdit;
+        if (!_channel) // mirror mode edits through the channel; the toggle is hidden there
+        {
+            _propertyEditor->setEditPolicy(_settings.editPolicy);
+        }
     }
 
     EntityComponentBrowser::~EntityComponentBrowser()
     {
+        _releaseChannel();
         removeTypeReleaseHandler(_releaseHandle);
         TypeUseScope scope;
         _liveWrapper = RttrVariantWrapper();
@@ -774,7 +827,7 @@ namespace rpe
                 {
                     continue;
                 }
-                void* p = _selectedEntity.get_mut(ci.id.raw_id());
+                void* p = _selectedEntity.try_get_mut(ci.id.raw_id());
                 const rttr::variant access = p ? TypeBridge::wrap(ci.rttrType, p) : rttr::variant();
                 if (!access.is_valid())
                 {
@@ -983,7 +1036,8 @@ namespace rpe
         {
             return nullptr;
         }
-        return _selectedEntity.get_mut(_selectedComponent.id.raw_id());
+        // try_: null, not an assert, when the component was removed meanwhile.
+        return _selectedEntity.try_get_mut(_selectedComponent.id.raw_id());
     }
 
     bool EntityComponentBrowser::selectEntity(flecs::entity e)
@@ -1128,76 +1182,91 @@ namespace rpe
 
     void EntityComponentBrowser::setMirror(EcsMirror* mirror)
     {
+        // Hold the shared channel, not the EcsMirror itself: the mirror may be
+        // destroyed on the sim thread before this widget; the channel survives via
+        // this shared_ptr so polling stays valid. Read here, while the caller
+        // vouches for the mirror — a queued call may run after it's gone.
+        const std::shared_ptr<MirrorChannel> channel = mirror ? mirror->channel() : nullptr;
+
         // This touches QTimers / widgets, which is only valid on the widget's GUI
         // thread. The mirror is typically created on the simulation thread, so
         // callers often invoke this from there — marshal to the GUI thread.
-        // mirror->channel() (the only thing read off `mirror`) is thread-safe.
         if (QThread::currentThread() != this->thread())
         {
             QMetaObject::invokeMethod(
-                this, [this, mirror] { setMirror(mirror); }, Qt::QueuedConnection);
+                this, [this, channel] { _setChannel(channel); }, Qt::QueuedConnection);
             return;
         }
+        _setChannel(channel);
+    }
 
-        // Hold the shared channel, not the EcsMirror itself: the mirror may be
-        // destroyed on the sim thread before this widget; the channel survives via
-        // this shared_ptr so polling stays valid.
-        _channel = mirror ? mirror->channel() : nullptr;
+    void EntityComponentBrowser::_setChannel(const std::shared_ptr<MirrorChannel>& channel)
+    {
+        if (!channel)
+        {
+            // Nothing to show any more: empty panels, not the last values frozen.
+            _clearPanels();
+            _leaveMirrorMode();
+            _world = nullptr;
+            _catalog.clear();
+            _updateAddable();
+            return;
+        }
+        if (_world)
+        {
+            _clearPanels(); // world-backed rows mean nothing to a mirror
+        }
+        else if (_channel != channel)
+        {
+            // From one mirror to another (a plugin reload makes a new one for the same
+            // world): the selection stays if the new one lists the entity too.
+            _releaseChannel();
+        }
+        _channel = channel;
         _world = nullptr; // mirror mode never touches the world directly
         _liveTimer->stop();
         _catalog.clear(); // the producer publishes its own
         _mirrorTargets.clear();
         _updateAddable();
-        if (_channel)
-        {
-            _channel->setPairRelations(_settings.pairRelations);
-        }
+        _channel->setPairRelations(_settings.pairRelations);
 
         // Editor edits are queued to the sim thread; values flow back via the channel.
-        if (_channel)
-        {
-            _propertyEditor->setEditPolicy(EditPolicy::LocalEdit);
-            // Address the edit to the entity + component it was made on, NOW: an
-            // inline editor commits on focus-out, i.e. inside the very click that
-            // selects another entity — by the time the sim applies it, the
-            // selection has moved and the same leaf path exists there too.
-            auto ch = _channel; // the shared_ptr (the channel outlives the mirror)
-            _propertyEditor->setEditSink([this, ch](const QString& path, const rttr::variant& v) {
-                QString key, rel;
-                if (PropertyModel::splitGroupPath(path, &key, &rel))
-                {
-                    // A row of the grouped view: its own component, at its own path —
-                    // and a search round right away, so the change echoes promptly.
-                    ch->queueEdit(_mirrorEntity, key, rel, v);
-                    ch->requestSearchRefresh();
-                    return;
-                }
-                ch->queueEdit(_mirrorEntity, _mirrorComponent, path, v);
-            });
-            // Mirror mode is fed via setEntries(); make sure the list never queries a
-            // (possibly stale) world, so a filter change re-filters the feed instead.
-            _entityList->setWorld(nullptr);
-            _entityList->stopAutoRefresh();
-            // The "write back to world" toggle is meaningless in mirror mode (edits
-            // always go through the channel's edit queue), so hide it.
-            _writeCheck->setVisible(false);
-            _mirrorTimer->start();
-            _applyEntityFilter();  // push the configured filter to the producer
-            _applyPrefabGroups();  // …and the prefab group tags, configured or not yet
-        }
-        else
-        {
-            _propertyEditor->setEditSink({});
-            _writeCheck->setVisible(true);
-            _mirrorTimer->stop();
-        }
+        _propertyEditor->setEditPolicy(EditPolicy::LocalEdit);
+        // Address the edit to the entity + component it was made on, NOW: an
+        // inline editor commits on focus-out, i.e. inside the very click that
+        // selects another entity — by the time the sim applies it, the
+        // selection has moved and the same leaf path exists there too.
+        auto ch = _channel; // the shared_ptr (the channel outlives the mirror)
+        _propertyEditor->setEditSink([this, ch](const QString& path, const rttr::variant& v) {
+            QString key, rel;
+            if (PropertyModel::splitGroupPath(path, &key, &rel))
+            {
+                // A row of the grouped view: its own component, at its own path —
+                // and a search round right away, so the change echoes promptly.
+                ch->queueEdit(_mirrorEntity, key, rel, v);
+                ch->requestSearchRefresh();
+                return;
+            }
+            ch->queueEdit(_mirrorEntity, _mirrorComponent, path, v);
+        });
+        // Mirror mode is fed via setEntries(); make sure the list never queries a
+        // (possibly stale) world, so a filter change re-filters the feed instead.
+        _entityList->setWorld(nullptr);
+        _entityList->stopAutoRefresh();
+        // The "write back to world" toggle is meaningless in mirror mode (edits
+        // always go through the channel's edit queue), so hide it.
+        _writeCheck->setVisible(false);
+        _mirrorTimer->start();
+        _applyEntityFilter(); // push the configured filter to the producer
+        _applyPrefabGroups(); // …and the prefab group tags, configured or not yet
+        _updateSearchTarget(); // …and a search already typed
 
         // Hand the channel to an attached watch list (pins flow producer-side).
         if (_pinWidget)
         {
             _pinWidget->setChannel(_channel);
         }
-        _propertyEditor->setPinningEnabled(_channel && _pinWidget);
+        _propertyEditor->setPinningEnabled(_pinWidget != nullptr);
         _refreshPinnedTint();
     }
 
@@ -1650,10 +1719,11 @@ namespace rpe
         else if (_world && _selectedEntity.is_alive())
         {
             withGuard(_guard, [&] {
-                flecs::entity comp = findComponentEntity(*_world, name, /*bridgedOnly=*/false);
-                if (comp.is_valid())
+                // Among what the ENTITY has; a short name that fits several removes none.
+                const std::vector<flecs::id_t> named = componentsNamed(_selectedEntity, name);
+                if (named.size() == 1)
                 {
-                    _selectedEntity.remove(comp);
+                    _selectedEntity.remove(named.front());
                 }
             });
             _componentList->setEntity(_world, _selectedEntity);

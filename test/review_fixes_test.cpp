@@ -400,7 +400,7 @@ int main(int argc, char** argv)
                   && ed.model()->boundType() != rttr::type::get<Engine>());
 
         rpe::ownTypes<std::vector<float>, std::map<std::string, int>>();
-        check("ownTypes<…>() registers template types in the calling module",
+        check("ownTypes<\u2026>() registers template types in the calling module",
               rttr::type::get_by_name("std::vector<float>").is_valid() || rttr::type::get<std::vector<float>>().is_valid());
     }
 
@@ -408,8 +408,8 @@ int main(int argc, char** argv)
     printf("\n-- enum edits --\n");
     {
         const rttr::variant back = rpe::bridge::coerce(rttr::variant(int64_t(2)), rttr::type::get<Mode>());
-        check("coerce(int → enum) gives the enum value", back.get_type() == rttr::type::get<Mode>() && back.get_value<Mode>() == Mode::Boost);
-        check("coerce(int with no such value → enum) gives nothing", !rpe::bridge::coerce(rttr::variant(int64_t(9)), rttr::type::get<Mode>()).is_valid());
+        check("coerce(int \u2192 enum) gives the enum value", back.get_type() == rttr::type::get<Mode>() && back.get_value<Mode>() == Mode::Boost);
+        check("coerce(int with no such value \u2192 enum) gives nothing", !rpe::bridge::coerce(rttr::variant(int64_t(9)), rttr::type::get<Mode>()).is_valid());
 
         Engine eng;
         rpe::PropertyEditor ed;
@@ -676,7 +676,7 @@ int main(int argc, char** argv)
         int writes = 0;
         QObject::connect(&ed, &rpe::PropertyEditor::propertyEdited, [&] { ++writes; });
         scrub(QStringLiteral("speed"), 5); // 5 px → 1 step of 0.1
-        check("scrubbing lands on whole steps at the editor's decimals (1.25 + 0.1 → 1.4, Decimals = 1)",
+        check("scrubbing lands on whole steps at the editor's decimals (1.25 + 0.1 \u2192 1.4, Decimals = 1)",
               std::abs(g.speed - 1.4f) < 1e-5f);
         check("...with one write per step, not one per pixel", writes == 1);
         scrub(QStringLiteral("count"), -40); // 10 steps down from 2

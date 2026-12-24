@@ -183,8 +183,10 @@ namespace rpe
         // Structural component edits. Queued here (GUI thread) and applied on the
         // simulation thread inside the per-frame system — structural world changes
         // are never safe from another thread. `component` is the flecs component
-        // name as listed. Adding a component the entity already has, or removing one
-        // it lacks, is a harmless no-op.
+        // name as listed (its full path). A leaf name works while it fits a single
+        // component; to remove one, it must be the only one the ENTITY has by that
+        // name. Adding a component the entity already has, or removing one it lacks,
+        // is a harmless no-op.
         void addComponent(qulonglong entity, const QString& component);
         void removeComponent(qulonglong entity, const QString& component);
 
@@ -295,11 +297,13 @@ namespace rpe
         QString _lastRequired;    // entity-list filter, to detect changes
         QVector<MirrorChannel::CatalogEntry> _lastCatalog; // published catalog (dedup)
         QVector<MirrorChannel::TargetEntry> _lastTargets;  // published pair-target candidates
+        bool _resendLists = false; // attach(): send the lists of the new world even if empty
 
         // Wall-clock throttles for the full-world scans (see setScanIntervalsMs).
         // Epoch-initialised so the FIRST pump after attach() always scans.
-        std::chrono::duration<double> _entityScanGap { 0.5 };
-        std::chrono::duration<double> _catalogScanGap { 2.0 };
+        // (Seconds; atomic because the setter is called from the GUI thread.)
+        std::atomic<double> _entityScanGapSec { 0.5 };
+        std::atomic<double> _catalogScanGapSec { 2.0 };
         std::chrono::steady_clock::time_point _lastEntityScan {};
         std::chrono::steady_clock::time_point _lastCatalogScan {};
 

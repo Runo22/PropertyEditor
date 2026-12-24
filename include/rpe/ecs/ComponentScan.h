@@ -148,12 +148,25 @@ namespace rpe
     };
     ComponentNameMatch matchComponentName(const flecs::world& world, const QString& name);
 
-    // Find the flecs component entity whose name matches `name`. With bridgedOnly
-    // (default) only a component that resolves to a registered RTTR type is
-    // returned. Used to apply add/remove-component edits given the listed name.
+    // Find the flecs component entity called `name`: the one with that full path
+    // ("game.Stats", "game::Stats", or "Stats" for one in no scope), else — for a
+    // name that is nobody's path — one with that leaf name (several: the shortest
+    // path, then alphabetical). With bridgedOnly (default) only a component that
+    // resolves to a registered RTTR type is returned.
     // Returns an invalid entity if none matches. Touches the world — sim thread.
     flecs::entity findComponentEntity(const flecs::world& world, const QString& name,
                                       bool bridgedOnly = true);
+
+    // The ids of `e`'s own components / tags called `name`: the one whose full path
+    // it is, else every one with that leaf name. (Not pairs: they have no name.)
+    // Touches the world — sim thread.
+    std::vector<flecs::id_t> componentsNamed(const flecs::entity& e, const QString& name);
+
+    // The RTTR type to read a component of `componentSize` bytes through, by its full
+    // path — TypeBridge::resolveByName, except that a type BIGGER than the component
+    // is refused (invalid, logged once): a short-name match can land on a namesake of
+    // another layout, and its fields would lie outside the component's memory.
+    rttr::type resolveComponentType(const QString& path, int32_t componentSize);
 
     // ── Pairs ────────────────────────────────────────────────────────────────────
 

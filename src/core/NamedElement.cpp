@@ -52,7 +52,7 @@ namespace rpe
             return {};
         }
         const rttr::variant v = TypeRenderer::unwrap(element);
-        if (!v.is_valid())
+        if (!v.is_valid() || TypeRenderer::isNullPointer(v))
         {
             return {};
         }
@@ -125,7 +125,7 @@ namespace rpe
                 return;
             }
             const rttr::variant v = TypeRenderer::unwrap(in.get_type().is_wrapper() ? in.extract_wrapped_value() : in);
-            if (!v.is_valid())
+            if (!v.is_valid() || TypeRenderer::isNullPointer(v))
             {
                 return;
             }

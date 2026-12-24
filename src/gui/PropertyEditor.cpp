@@ -268,7 +268,7 @@ namespace rpe
         tb->setSpacing(4);
 
         _filter = new QLineEdit(_toolbar);
-        _filter->setPlaceholderText(tr("Filter properties…"));
+        _filter->setPlaceholderText(tr("Filter properties\u2026"));
         _filter->setClearButtonEnabled(true);
         tb->addWidget(_filter, 1);
 
@@ -295,7 +295,7 @@ namespace rpe
         _scopeBtn->installEventFilter(this);
         connect(_scopeBtn, &QToolButton::toggled, this, [this](bool on) {
             _updateScopeIcon();
-            _filter->setPlaceholderText(on ? tr("Search all components…") : tr("Filter properties…"));
+            _filter->setPlaceholderText(on ? tr("Search all components\u2026") : tr("Filter properties\u2026"));
             emit searchAllToggled(on);
         });
         _updateScopeIcon();
@@ -577,7 +577,7 @@ namespace rpe
         if (noProps)
         {
             const auto n = t.get_name();
-            _emptyHint->setText(tr("“%1” reflects no properties — nothing to edit.")
+            _emptyHint->setText(tr("\u201C%1\u201D reflects no properties \u2014 nothing to edit.")
                                     .arg(QString::fromUtf8(n.data(), static_cast<int>(n.size()))));
             _emptyHint->setToolTip(tr(
                 "The type resolved, but RTTR reports no properties for it.\n\n"

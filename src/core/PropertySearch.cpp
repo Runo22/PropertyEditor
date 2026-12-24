@@ -4,6 +4,9 @@
 #include "rpe/core/NamedElement.h"
 #include "rpe/core/TypeRenderer.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace rpe
 {
 
@@ -79,6 +82,7 @@ namespace rpe
             const bool numeric = couldBeInNumber(needle);
             int rows = 0;
             int added = 0;
+            std::vector<rttr::type> nesting = {}; // the types walk() is inside of
 
             bool has(const QString& text) const
             {
@@ -96,7 +100,7 @@ namespace rpe
                     return 0;
                 }
                 const rttr::variant inner = TypeRenderer::unwrap(unwrapped(v));
-                if (!inner.is_valid())
+                if (!inner.is_valid() || TypeRenderer::isNullPointer(inner))
                 {
                     return 0;
                 }
@@ -187,7 +191,7 @@ namespace rpe
                     return 0;
                 }
                 const rttr::variant v = TypeRenderer::unwrap(unwrapped(item));
-                if (!v.is_valid())
+                if (!v.is_valid() || TypeRenderer::isNullPointer(v))
                 {
                     return 0;
                 }
@@ -300,10 +304,19 @@ namespace rpe
                             ++added;
                             continue;
                         }
-                        const rttr::variant inner = TypeRenderer::unwrap(v);
-                        if (inner.is_valid())
+                        // A type inside itself (a list node's next): as deep as the
+                        // property grid shows rows for it, and never round a cycle.
+                        if (TypeRenderer::isIndirect(pt)
+                            && std::count(nesting.begin(), nesting.end(), raw) >= TypeRenderer::kMaxSelfNesting)
                         {
+                            continue;
+                        }
+                        const rttr::variant inner = TypeRenderer::unwrap(v);
+                        if (inner.is_valid() && !TypeRenderer::isNullPointer(inner))
+                        {
+                            nesting.push_back(raw);
                             walk(rttr::instance(inner), inner.get_type(), path);
+                            nesting.pop_back();
                         }
                         continue;
                     }
