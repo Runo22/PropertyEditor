@@ -1,0 +1,11 @@
+# cmake -P report.cmake <model.json> <output>
+file(READ ${CMAKE_ARGV3} model)
+string(JSON n LENGTH "${model}" records)
+set(text "${n} types\n")
+math(EXPR last "${n} - 1")
+foreach(i RANGE ${last})
+    string(JSON name GET "${model}" records ${i} qualified)
+    string(JSON doc GET "${model}" records ${i} doc)
+    string(APPEND text "${name}: ${doc}\n")
+endforeach()
+file(WRITE ${CMAKE_ARGV4} "${text}")

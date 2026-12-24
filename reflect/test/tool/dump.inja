@@ -1,0 +1,27 @@
+{# Prints the model in a form that is easy to compare. #}
+{{ name }} target={{ target }} schema={{ schema }}
+{% for e in enums %}
+enum {{ e.qualified }} : {{ e.underlying }} "{{ e.doc }}" line {{ e.line }}
+{% for v in e.values %}
+  {{ v.name }}={{ v.value }} "{{ v.doc }}" {{ v.attrs }}
+{% endfor %}
+{% endfor %}
+{% for r in records %}
+{{ r.kind }} {{ r.qualified }} ns={{ r.namespace }} "{{ r.doc }}" {{ r.attrs }}{% if r.component %} component{% endif %}{% if r.tag %} tag{% endif %}
+{% for b in r.bases %}
+  base {{ b.access }} {{ b.name }} reflected={{ b.reflected }}
+{% endfor %}
+{% for c in r.constructors %}
+  ctor({% for p in c.params %}{{ p.type }} {{ p.name }}{% if not loop.is_last %}, {% endif %}{% endfor %}) {{ c.attrs }}
+{% endfor %}
+{% for f in r.fields %}
+  {{ f.access }} {{ f.type }} {{ f.name }} [{{ f.kind }}{% if f.element != "" %} of {{ f.element }}{% endif %}]{% if f.from != "" %} from {{ f.from }}{% endif %} {{ f.attrs }}{% if f.doc != "" %} "{{ f.doc }}"{% endif %}{% if f.accessor %} {{ read(f, "o") }}{% if f.writable %} {{ assign(f, "o", "v") }}{% endif %}{% endif %}
+{% endfor %}
+{% for m in r.methods %}
+  {% if m.static %}static {% endif %}{{ m.returns }} {{ m.name }}({% for p in m.params %}{{ p.type }} {{ p.name }}{% if not loop.is_last %}, {% endif %}{% endfor %}){% if m.const %} const{% endif %}{% if m.from != "" %} from {{ m.from }}{% endif %} {{ m.attrs }}
+{% endfor %}
+{% endfor %}
+{% for f in functions %}
+function {{ f.returns }} {{ f.qualified }}({% for p in f.params %}{{ p.type }} {{ p.name }}{% if not loop.is_last %}, {% endif %}{% endfor %}) "{{ f.doc }}" {{ f.attrs }}
+{% endfor %}
+names: {{ snake("maxHTTPSpeed_x2") }} {{ camel("max_http_speed") }} {{ pascal("max http-speed") }} {{ ident("a::B<int>") }} {{ quote("say \"hi\"") }} {{ unquote("\"x\"") }}

@@ -1,0 +1,39 @@
+{# reflect
+   // REFLECT(settings = "Group") on a type; PROP(key = "name") or PROP(nosave) on a field.
+   type-keys:  settings
+   field-keys: key, nosave
+#}
+{% set types = having(records, "settings") %}
+{% if length(types) > 0 %}
+{% include "parts/banner.inja" %}
+{% for i in includes %}
+#include {{ i }}
+{% endfor %}
+#include "{{ vars.store }}.h"
+
+{% for r in types %}
+{% for f in r.fields %}
+{% if has(f, "nosave") and has(f, "key") %}
+{{ error(f, "'" + f.name + "' has both key and nosave") }}
+{% endif %}
+{% endfor %}
+void load(::{{ r.qualified }}& o, const {{ vars.store }}& s)
+{
+{% for f in r.fields %}
+{% if not has(f, "nosave") %}
+    {{ assign(f, "o", "s.get<" + f.type + ">(" + attr(r, "settings") + ", " + attr(f, "key", quote(f.name)) + ", " + read(f, "o") + ")") }};
+{% endif %}
+{% endfor %}
+}
+
+void save(const ::{{ r.qualified }}& o, {{ vars.store }}& s)
+{
+{% for f in r.fields %}
+{% if not has(f, "nosave") %}
+    s.set({{ attr(r, "settings") }}, {{ attr(f, "key", quote(f.name)) }}, {{ read(f, "o") }});
+{% endif %}
+{% endfor %}
+}
+
+{% endfor %}
+{% endif %}

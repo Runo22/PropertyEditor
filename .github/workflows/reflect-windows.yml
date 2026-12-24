@@ -1,0 +1,81 @@
+name: reflect (Windows / MSVC)
+
+# Real-MSVC check of reflect/: builds the generator against the LLVM that ships on
+# the runner, generates registration for a plugin DLL, then loads, inspects, unloads
+# (FreeLibrary) and reloads it from a host exe; and builds the sample project with
+# Ninja and with the Visual Studio generator.
+on:
+  push:
+    branches: [reflectgen, 'claude/**']
+    paths:
+      - 'reflect/**'
+      - 'src/core/**'
+      - 'include/rpe/**'
+      - 'CMakeLists.txt'
+      - '.github/ci/**'
+      - '.github/workflows/reflect-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  msvc:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cxx: 17
+            rttr: v0.9.6
+          # 23 → /std:c++latest, as in the host project. RTTR 0.9.6's bind_impl.h
+          # does not compile with MSVC in C++20+ mode (even with /permissive);
+          # RTTR master carries the fixes.
+          - cxx: 23
+            rttr: master
+    name: msvc (c++${{ matrix.cxx }}, rttr ${{ matrix.rttr }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch RTTR and flecs
+        shell: bash
+        run: |
+          git clone -q --depth 1 -b ${{ matrix.rttr }} https://github.com/rttrorg/rttr.git ../rttr
+          git clone -q --depth 1 -b v4.2.0 https://github.com/SanderMertens/flecs.git ../flecs
+
+      - name: Install Qt 5 (rpe_core needs QtCore/QtGui)
+        shell: bash
+        run: |
+          python -m pip install -q aqtinstall
+          python -m aqt install-qt windows desktop 5.15.2 win64_msvc2019_64 -O ../Qt
+
+      - name: Build with MSVC + Ninja
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSDIR=%%i
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          where ninja || choco install ninja -y || exit /b 1
+          cl 2>&1 | findstr /C:"Version"
+          "C:\Program Files\LLVM\bin\clang.exe" --version
+          cmake -S ..\rttr -B ..\rttr-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_STATIC=OFF -DBUILD_RTTR_DYNAMIC=ON -DBUILD_UNIT_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCUMENTATION=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_PACKAGE=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_INSTALL_PREFIX=%CD%\..\rttr-inst" || exit /b 1
+          cmake --build ..\rttr-build --target install || exit /b 1
+          cmake -S reflect\test -B build-rg -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=${{ matrix.cxx }} "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /FI%CD%\.github\ci\qt5_stdext_shim.h" "-DCMAKE_PREFIX_PATH=%CD%\..\rttr-inst;%CD%\..\Qt\5.15.2\msvc2019_64" "-DFLECS_ROOT=%CD%\..\flecs" "-DRPE_ROOT=%CD%" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 || exit /b 1
+          cmake --build build-rg -v || exit /b 1
+
+      - name: Show generated code
+        shell: bash
+        run: head -120 build-rg/reflect_gen/game_plugin/plugin/game/Features.h.gen.cpp
+
+      - name: Run plugin load / unload / reload test
+        shell: cmd
+        run: |
+          rem scan_build_test.cmake builds again, so the MSVC environment is needed here too
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSDIR=%%i
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "PATH=%CD%\..\rttr-inst\bin;%CD%\..\Qt\5.15.2\msvc2019_64\bin;%PATH%"
+          ctest --test-dir build-rg --output-on-failure -V
+
+      - name: The sample project with the Visual Studio generator
+        shell: bash
+        run: |
+          GEN=$(cmake --help | sed -nE 's/^\* (Visual Studio [0-9]+ [0-9]{4}).*/\1/p')
+          echo "default generator: $GEN"
+          cmake -DCASE=build -DWORK="$PWD/project-vs" -DGENERATOR="$GEN" -DREFLECTGEN="$PWD/build-rg/bin/reflectgen.exe" \
+                -P reflect/test/project_test.cmake

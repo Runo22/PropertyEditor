@@ -1,0 +1,43 @@
+Everything target=t schema=1
+enum demo::Mode : unsigned char "How it moves." line 18
+  Idle=0 "" {}
+  Auto=4 "Follows the path." {"label":"\"Automatic\"","tooltip":"\"a, b\""}
+alias demo::math::Vec2 ns=demo::math "" {"meta":true}
+  public float x [float] {"step":"0.5"}
+  public float y [float] {}
+  T length() const {}
+struct demo::Base ns=demo "A base." {}
+  public int id [int] {"min":"0"}
+  public std::string kind [string] {"name":"\"kind\""} o.getKind()
+  protected bool hidden [bool] {}
+  void reset() {}
+class demo::Everything ns=demo "The whole thing. With a second line." {"component":true,"meta.flag":true,"meta.network":"\"tcp\"","name":"\"demo::All\""} component
+  base public demo::Base reflected=true
+  base private demo::Other reflected=false
+  ctor() {}
+  ctor(int size, std::string name) {"policy":"object","tooltip":"\"with a size\""}
+  public double width [float] {"category":"\"Size\"","label":"\"Width, total\"","max":"kMax","min":"-1.5","units":"\"m\""} "In metres."
+  public demo::Mode mode [enum] {}
+  public std::string text [string] {}
+  public std::vector<demo::math::Vec2> path [vector of demo::math::Vec2] {}
+  public std::array<float, 3> color [array of float] {}
+  public int[2][3] grid [array of int[3]] {}
+  public std::optional<float> maybe [optional of float] {}
+  public std::map<std::string, int> table [map] {}
+  public std::shared_ptr<demo::Other> shared [other] {}
+  public const demo::Other* pointer [pointer] {}
+  public demo::math::Vec2 at [struct] {}
+  public float speed [float] {"meta.unit":"kMax","setter":"setSpeed"} o.getSpeed() o.setSpeed(v)
+  private int secret [int] {"readonly":true}
+  public int id [int] from demo::Base {"min":"0"}
+  public std::string kind [string] from demo::Base {"name":"\"kind\""} o.getKind()
+  protected bool hidden [bool] from demo::Base {}
+  bool moveTo(const demo::math::Vec2& target, float speed) {"label":"\"Move\""}
+  static int count(std::vector<std::string> names) {}
+  void over(int a) {}
+  void over(double a) const {"name":"\"over2\""}
+  void reset() from demo::Base {}
+struct demo::Tag ns=demo "" {"component":true} component tag
+function int demo::run(const demo::Everything& what, unsigned int times) "Runs it." {"label":"\"Run\""}
+function void demo::silent() "" {"noregister":true}
+names: max_http_speed_x2 maxHttpSpeed MaxHttpSpeed a_B_int_ "say \"hi\"" x
