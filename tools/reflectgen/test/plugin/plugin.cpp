@@ -3,6 +3,7 @@
 #include "game/More.h"
 #include "game/NeedsPrelude.h"
 #include "game/Advanced.h"
+#include "game/UsesRttr.h"
 
 #ifdef _WIN32
 #define PLUGIN_API extern "C" __declspec(dllexport)

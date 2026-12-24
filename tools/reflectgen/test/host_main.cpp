@@ -107,7 +107,7 @@ int main(int argc, char** argv)
         std::printf("── round %d (%s)\n", round, v2 ? "v2" : "v1");
         Plugin p;
         check("plugin loads", p.open(builds[round - 1]));
-        check("13 reflected types linked in the plugin's own list", p.count() == 13);
+        check("14 reflected types linked in the plugin's own list", p.count() == 14);
         p.load(&world);
         if (!snapshot.empty())
         {
@@ -133,6 +133,10 @@ int main(int argc, char** argv)
         check("private secret via REFLECT_FRIEND, readonly", stats.get_property("secret").get_metadata(rpe::hint::ReadOnly).to_bool());
 
         check("second header (unity TU) registered: game::Velocity", rttr::type::get_by_name("game::Velocity").get_property("dx").is_valid());
+
+        check("header that includes RTTR (clang rejects it in C++20+): game::UsesRttr",
+              meta(rttr::type::get_by_name("game::UsesRttr"), "count", rpe::hint::Min) == 0
+                  && rttr::type::get_by_name("game::UsesRttr").get_property("count").is_valid());
 
         check("non-self-contained header parsed with the target's options: game::Named",
               metaText(rttr::type::get_by_name("game::Named").get_property("name").get_metadata(rpe::hint::Label)) == "Name");

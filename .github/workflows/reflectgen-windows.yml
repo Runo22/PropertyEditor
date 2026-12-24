@@ -5,7 +5,7 @@ name: reflectgen (Windows / MSVC)
 # inspects, unloads (FreeLibrary) and reloads it from a host exe.
 on:
   push:
-    branches: [reflectgen]
+    branches: [reflectgen, 'claude/**']
     paths:
       - 'tools/reflectgen/**'
       - 'src/core/**'
@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           git clone -q --depth 1 -b ${{ matrix.rttr }} https://github.com/rttrorg/rttr.git ../rttr
-          git clone -q --depth 1 -b v4.1.5 https://github.com/SanderMertens/flecs.git ../flecs
+          git clone -q --depth 1 -b v4.2.0 https://github.com/SanderMertens/flecs.git ../flecs
 
       - name: Install Qt 5 (rpe_core needs QtCore/QtGui)
         shell: bash

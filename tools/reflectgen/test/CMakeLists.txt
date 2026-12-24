@@ -31,7 +31,7 @@ add_subdirectory(${RPE_ROOT} rpe EXCLUDE_FROM_ALL)
 # hot-reload v1 → v2 → v1 and check the component data survives.
 function(add_game_plugin name)
     add_library(${name} MODULE plugin/plugin.cpp plugin/game/Components.h plugin/game/More.h
-        plugin/game/NeedsPrelude.h plugin/game/Advanced.h)
+        plugin/game/NeedsPrelude.h plugin/game/Advanced.h plugin/game/UsesRttr.h)
     target_include_directories(${name} PRIVATE plugin)
     target_link_libraries(${name} PRIVATE reflect::runtime rpe::core flecs::flecs)
     set_target_properties(${name} PROPERTIES CXX_VISIBILITY_PRESET hidden)

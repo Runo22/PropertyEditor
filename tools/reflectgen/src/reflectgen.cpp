@@ -1510,18 +1510,33 @@ namespace
             out.insert(out.end(), { "-Xclang", "-include-pch", "-Xclang", pch });
         else
             out.insert(out.end(), { "-include-pch", pch });
+        out.insert(out.end(), { "-Xclang", "-fallow-pch-with-compiler-errors" }); // as it was built
         return out;
     }
 
     struct Parsed
     {
         CXTranslationUnit tu = nullptr;
-        int errors = 0;
+        int errors = 0; // that stop the generation: see parse()
         bool usedFallback = false; // parsed without the PCH after it failed
         std::vector<std::string> messages; // formatted error diagnostics
+        std::vector<std::string> tolerated; // errors inside OTHER headers
     };
 
-    // Parse `file` (optionally with `appendText` added to its contents in memory).
+    // RTTR's own headers are not valid C++20 for clang (type.h uses
+    // std::vector<argument> before `argument` is complete; GCC and MSVC accept it).
+    bool inRttr(const std::string& path)
+    {
+        return path.find("/rttr/") != std::string::npos || path.find("\\rttr\\") != std::string::npos;
+    }
+
+    // Parse `file` (with its contents replaced by `replaceText`, if given).
+    //
+    // Only errors in `file` itself and fatal ones (a header that is not found)
+    // count. An error inside an included header usually is the difference between
+    // clang and the compiler the project really uses, and that compiler has the
+    // last word on it: the generated code is compiled by it. Those are kept in
+    // `tolerated` and shown as warnings, RTTR's known one only with --verbose.
     Parsed parse(CXIndex index, const std::string& file, const std::vector<std::string>& args, unsigned flags,
                  const std::string* replaceText = nullptr)
     {
@@ -1549,14 +1564,46 @@ namespace
         for (unsigned i = 0, n = clang_getNumDiagnostics(p.tu); i < n; ++i)
         {
             CXDiagnostic d = clang_getDiagnostic(p.tu, i);
-            if (clang_getDiagnosticSeverity(d) >= CXDiagnostic_Error)
+            const CXDiagnosticSeverity sev = clang_getDiagnosticSeverity(d);
+            if (sev >= CXDiagnostic_Error)
             {
-                ++p.errors;
-                p.messages.push_back(take(clang_formatDiagnostic(d, clang_defaultDiagnosticDisplayOptions())));
+                std::string text = take(clang_formatDiagnostic(d, clang_defaultDiagnosticDisplayOptions()));
+                CXFile where = nullptr;
+                clang_getSpellingLocation(clang_getDiagnosticLocation(d), &where, nullptr, nullptr, nullptr);
+                const CXFile mainFile = clang_getFile(p.tu, file.c_str());
+                const bool elsewhere = where && mainFile && !clang_File_isEqual(where, mainFile);
+                if (sev == CXDiagnostic_Error && elsewhere)
+                {
+                    // The error may be reported in <vector>: what included or
+                    // instantiated it is in the attached notes.
+                    bool rttr = inRttr(take(clang_getFileName(where)));
+                    CXDiagnosticSet notes = clang_getChildDiagnostics(d);
+                    for (unsigned k = 0; !rttr && k < clang_getNumDiagnosticsInSet(notes); ++k)
+                    {
+                        CXDiagnostic nd = clang_getDiagnosticInSet(notes, k);
+                        CXFile nf = nullptr;
+                        clang_getSpellingLocation(clang_getDiagnosticLocation(nd), &nf, nullptr, nullptr, nullptr);
+                        rttr = nf && inRttr(take(clang_getFileName(nf)));
+                        clang_disposeDiagnostic(nd);
+                    }
+                    p.tolerated.push_back((rttr ? "R" : "W") + text);
+                }
+                else
+                {
+                    ++p.errors;
+                    p.messages.push_back(std::move(text));
+                }
             }
             clang_disposeDiagnostic(d);
         }
         return p;
+    }
+
+    void reportTolerated(const Parsed& p, bool verbose)
+    {
+        for (const std::string& m : p.tolerated)
+            if (verbose || m[0] == 'W')
+                std::fprintf(stderr, "reflectgen: warning: in an included header (generating anyway): %s\n", m.c_str() + 1);
     }
 
     void release(Parsed& p)
@@ -1742,6 +1789,8 @@ int main(int argc, char** argv)
         }
         const std::string main = emitPch + ".hpp"; // an empty, in-memory main file
         const std::string empty;
+        // An error inside a header (see parse()) must not cost the whole target its PCH.
+        cargs.insert(cargs.end(), { "-Xclang", "-fallow-pch-with-compiler-errors" });
         logArgs("precompiling " + emitPch, cargs);
         Parsed p = parse(index, main, cargs,
                          CXTranslationUnit_Incomplete | CXTranslationUnit_ForSerialization
@@ -1755,6 +1804,7 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "%s\n", m.c_str());
             writeIfChanged(emitPch, "");
         }
+        reportTolerated(p, verbose);
         writeDepfile(depfile, emitPch, p.tu ? inclusions(p.tu) : std::vector<std::string>{});
         release(p);
         return 0;
@@ -1802,6 +1852,8 @@ int main(int argc, char** argv)
         release(p);
         return 1;
     }
+
+    reportTolerated(p, verbose);
 
     // A REFLECT alias of a class template instantiation (using Vec3f REFLECT() =
     // Vec3<float>;) has no members until something needs the type complete:

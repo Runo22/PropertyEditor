@@ -27,8 +27,8 @@
 
 #include "reflect/Reflect.h"
 
-// Standard headers first: RTTR 0.9.6's variant.h uses std::string without
-// including <string>, which recent MSVC STLs no longer pull in transitively.
+#include "reflect/RttrCompat.h" // before any RTTR header
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
