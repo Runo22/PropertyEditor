@@ -6,6 +6,7 @@
 
 #include <QColor>
 #include <QList>
+#include <QObject> // defines emit, which flecs.h must survive
 #include <QString>
 #include <QVector>
 

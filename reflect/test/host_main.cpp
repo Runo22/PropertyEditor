@@ -292,8 +292,19 @@ int main(int argc, char** argv)
                 {
                     rttr::variant_sequential_view view = v.create_sequential_view();
                     const std::size_t n = view.get_size();
-                    ok = n == (std::string(name) == "ids" ? 3u : 2u) && view.set_size(n + 1) && view.get_size() == n + 1
-                         && view.get_value(0).extract_wrapped_value().to_double() == (std::string(name) == "ids" ? 7.0 : 0.5);
+                    const bool ids = std::string(name) == "ids";
+                    ok = n == (ids ? 3u : 2u) && view.set_size(n + 1) && view.get_size() == n + 1
+                         && view.get_value(0).extract_wrapped_value().to_double() == (ids ? 7.0 : 0.5);
+                    double sum = 0;
+                    for (const auto& e : view)
+                        sum += e.extract_wrapped_value().to_double();
+                    ok = ok && sum == (ids ? 24.0 : 2.0);
+                    // take the first one out, and put another in its place
+                    const auto next = view.erase(view.begin());
+                    ok = ok && view.get_size() == n && next == view.begin();
+                    const auto put = ids ? view.insert(view.begin(), 1) : view.insert(view.begin(), 1.0);
+                    ok = ok && put == view.begin();
+                    ok = ok && view.get_size() == n + 1 && view.get_value(0).extract_wrapped_value().to_double() == 1.0;
                 }
                 check(std::string(name) == "ids" ? "Qt types: QList is a sequence" : "Qt types: QVector is a sequence", ok);
             }

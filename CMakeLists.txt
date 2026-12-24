@@ -9,6 +9,9 @@ option(RPE_USE_SYSTEM_DEPS "Resolve rttr/flecs via find_package instead of Fetch
 # (host owns the world, plugin inspects it). Default to shared; set OFF only for
 # a single-binary build.
 option(RPE_FLECS_SHARED    "Build/link flecs as a shared library (DLL)" ON)
+# reflect/ is a module of its own: it generates the RTTR, flecs and rpe registration
+# of your types from annotations in your headers (reflect/README.md).
+option(RPE_WITH_REFLECT    "Add reflect/, the code generator (needs LLVM's libclang)" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -171,6 +174,11 @@ foreach(_t rpe_core rpe_gui)
         target_compile_options(${_t} PRIVATE -Wall -Wextra)
     endif()
 endforeach()
+
+# ── reflect ──────────────────────────────────────────────────────────────────
+if(RPE_WITH_REFLECT)
+    add_subdirectory(reflect)
+endif()
 
 # ── Demo / test app ──────────────────────────────────────────────────────────
 if(RPE_BUILD_DEMO)

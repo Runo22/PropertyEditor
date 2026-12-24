@@ -63,10 +63,21 @@ static_assert(reflect::hint::Min == rpe::hint::Min && reflect::hint::ReadOnly ==
 
 #if !defined(REFLECT_NO_FLECS) && __has_include(<flecs.h>)
 #define REFLECT_WITH_FLECS 1
+// Generated files include your header first, and if that brings Qt, its keyword
+// macros are defined by now: flecs.h has functions called emit().
+#pragma push_macro("emit")
+#pragma push_macro("signals")
+#pragma push_macro("slots")
+#undef emit
+#undef signals
+#undef slots
 #include <flecs.h>
 #if REFLECT_WITH_RPE
 #include <rpe/ecs/ComponentRegistry.h>
 #endif
+#pragma pop_macro("slots")
+#pragma pop_macro("signals")
+#pragma pop_macro("emit")
 #else
 #define REFLECT_WITH_FLECS 0
 #endif

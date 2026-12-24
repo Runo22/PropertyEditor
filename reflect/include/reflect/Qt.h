@@ -33,43 +33,70 @@
 #endif
 
 #if REFLECT_WITH_RTTR
+namespace reflect
+{
+    namespace detail
+    {
+        // What RTTR's own mapper does for std::vector. Sizes are int in Qt 5, QList has
+        // no resize() there, and one function serves both kinds of iterator: they are
+        // plain pointers for QVector, and MSVC cannot choose between two overloads then.
+        template <class C>
+        struct QtSequence : ::rttr::detail::sequential_container_base_dynamic_direct_access<C>
+        {
+            using value_t = typename C::value_type;
+            using itr_t = typename C::iterator;
+            using const_itr_t = typename C::const_iterator;
+            using index_t = decltype(std::declval<const C&>().size());
+
+            template <class Itr>
+            static auto get_data(const Itr& itr) -> decltype(*itr)
+            {
+                return *itr;
+            }
+            static value_t& get_value(C& c, std::size_t i) { return c[static_cast<index_t>(i)]; }
+            static const value_t& get_value(const C& c, std::size_t i) { return c[static_cast<index_t>(i)]; }
+
+            static std::size_t get_size(const C& c) { return static_cast<std::size_t>(c.size()); }
+            static bool set_size(C& c, std::size_t size)
+            {
+                while (get_size(c) > size)
+                    c.pop_back();
+                while (get_size(c) < size)
+                    c.push_back(value_t());
+                return true;
+            }
+            template <class Itr>
+            static itr_t erase(C& c, const Itr& itr)
+            {
+                return c.erase(at(c, itr));
+            }
+            template <class Itr>
+            static itr_t insert(C& c, const value_t& value, const Itr& itr)
+            {
+                return c.insert(at(c, itr), value);
+            }
+
+        private:
+            template <class Itr>
+            static itr_t at(C& c, const Itr& itr)
+            {
+                const auto offset = const_itr_t(itr) - c.constBegin(); // before begin() may detach
+                return c.begin() + offset;
+            }
+        };
+    } // namespace detail
+} // namespace reflect
+
 namespace rttr
 {
     template <class T>
-    struct sequential_container_mapper<QList<T>> : detail::sequential_container_base_dynamic_direct_access<QList<T>>
+    struct sequential_container_mapper<QList<T>> : ::reflect::detail::QtSequence<QList<T>>
     {
-        using itr_t = typename QList<T>::iterator;
-        using const_itr_t = typename QList<T>::const_iterator;
-
-        static bool set_size(QList<T>& c, std::size_t size)
-        {
-            while (static_cast<std::size_t>(c.size()) > size) // Qt 5's QList has no resize()
-                c.pop_back();
-            while (static_cast<std::size_t>(c.size()) < size)
-                c.push_back(T());
-            return true;
-        }
-        static T& get_value(QList<T>& c, std::size_t i) { return c[static_cast<decltype(c.size())>(i)]; }
-        static const T& get_value(const QList<T>& c, std::size_t i) { return c[static_cast<decltype(c.size())>(i)]; }
-        static itr_t erase(QList<T>& c, const itr_t& itr) { return c.erase(itr); }
-        static itr_t erase(QList<T>& c, const const_itr_t& itr) { return c.erase(c.begin() + (itr - c.cbegin())); }
     };
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0) // from Qt 6 on QVector is QList
     template <class T>
-    struct sequential_container_mapper<QVector<T>> : detail::sequential_container_base_dynamic_direct_access<QVector<T>>
+    struct sequential_container_mapper<QVector<T>> : ::reflect::detail::QtSequence<QVector<T>>
     {
-        using itr_t = typename QVector<T>::iterator;
-        using const_itr_t = typename QVector<T>::const_iterator;
-
-        static bool set_size(QVector<T>& c, std::size_t size)
-        {
-            c.resize(static_cast<int>(size));
-            return true;
-        }
-        static T& get_value(QVector<T>& c, std::size_t i) { return c[static_cast<int>(i)]; }
-        static const T& get_value(const QVector<T>& c, std::size_t i) { return c[static_cast<int>(i)]; }
-        static itr_t erase(QVector<T>& c, const itr_t& itr) { return c.erase(itr); }
-        static itr_t erase(QVector<T>& c, const const_itr_t& itr) { return c.erase(c.begin() + (itr - c.cbegin())); }
     };
 #endif
 } // namespace rttr
