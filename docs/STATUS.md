@@ -255,6 +255,11 @@ shown by a test that fails on the old code first. New tests:
 - **Log.** `ScopedLogHandler`s that end out of order never bring back an
   unloaded plugin's handler.
 - Sample names in `rpe_pinned_shot` and the docs made generic.
+- Checked on Linux (GCC 13, Qt 5.15): 85/85 in Release and under ASan+UBSan; the
+  mirror, pin, search and log tests under ThreadSanitizer report nothing in rpe
+  (two reports are inside flecs 4.2.0, `flecs_worker` against
+  `flecs_suspend_readonly`, when a component is registered right after
+  `set_threads`). Not checked: Windows, the real app.
 
 ## Open / waiting on the user
 

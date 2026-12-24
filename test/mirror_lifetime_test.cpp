@@ -36,12 +36,14 @@ int main()
     // GUI side keeps the channel; sim side owns the mirror.
     std::shared_ptr<rpe::MirrorChannel> channel;
 
+    std::atomic<bool> handedOver { false }; // `channel` may be read once this is set
     std::atomic<bool> running { true };
     std::atomic<bool> mirrorDestroyed { false };
 
     std::thread sim([&] {
         auto mirror = std::make_unique<rpe::EcsMirror>();
         channel = mirror->channel(); // hand the channel to the GUI side
+        handedOver.store(true);
         mirror->attach(&world);
         mirror->setInterest(eid, "Comp", { "mass" });
 
@@ -75,7 +77,7 @@ int main()
     bool sawValueBefore = false;
     while (running.load())
     {
-        if (channel)
+        if (handedOver.load())
         {
             for (auto& u : channel->pollValues())
             {
