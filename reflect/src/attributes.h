@@ -1,5 +1,5 @@
 #pragma once
-// REFLECT(...) / PROP(...) / METHOD(...) / CTOR(...) contents: parsing them, and
+// REFLECT(...) / PROP(...) / FUNC(...) / CTOR(...) contents: parsing them, and
 // knowing which keys are allowed. An unknown key is an error, so a typo never
 // passes silently; a template says which keys of its own it reads (templates.cpp).
 

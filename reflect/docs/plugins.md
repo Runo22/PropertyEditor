@@ -54,8 +54,9 @@ and nothing to forget:
   of someone else has a member of it. The message says which: *system 'Render' still
   uses 'game::Light'*. Plugins that build on each other are unloaded in reverse order.
 
-The reason goes to flecs' log, or into a `std::vector<std::string>` you pass as the
-second argument. It then also gets a line for each component that was removed without
+The reason goes to rpe's log, category `reflect`
+([`rpe::setLogHandler`](../../docs/logging.md)); without rpe, to flecs'. Or into a
+`std::vector<std::string>` you pass as the second argument. It then also gets a line for each component that was removed without
 being reflected. If one of those is a type that others use, too, register it in the host.
 
 > **flecs' own assert.** Two kinds of users can't be seen from outside: a `flecs::query`

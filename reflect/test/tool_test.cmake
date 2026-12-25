@@ -145,9 +145,9 @@ struct REFLECT() B
 {
     PROP(min = 0) int hp = 1;
     PROP() int kept = 1;
-    METHOD() void hit(int);
-    METHOD() void over(int);
-    METHOD() virtual void tick();
+    FUNC() void hit(int);
+    FUNC() void over(int);
+    FUNC() virtual void tick();
 };
 struct REFLECT() D : B
 {

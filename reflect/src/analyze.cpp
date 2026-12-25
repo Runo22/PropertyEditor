@@ -342,17 +342,38 @@ namespace reflectgen
 
         // ── the REFLECT declaration behind a type ────────────────────────────────────
 
-        bool isReflectedFlagsEnum(CXType t)
+        // Types that only an alias reflects (using Inputs REFLECT(...) = ::SomeStruct;), by
+        // their canonical type: a member is mostly written with the type's own name, from
+        // which nothing leads to the alias.
+        const std::map<std::string, CXCursor>& reflectedAliases(CXTranslationUnit tu)
         {
-            if (t.kind != CXType_Enum)
-                return false;
-            const auto a = annotation(clang_getTypeDeclaration(t), "reflect:");
-            return a && hasOpt(parseOpts(*a), "flags");
+            static CXTranslationUnit of = nullptr;
+            static std::map<std::string, CXCursor> aliases;
+            if (of == tu)
+                return aliases;
+            of = tu;
+            aliases.clear();
+            clang_visitChildren(
+                clang_getTranslationUnitCursor(tu),
+                [](CXCursor c, CXCursor, CXClientData) {
+                    if (clang_Location_isInSystemHeader(clang_getCursorLocation(c)))
+                        return CXChildVisit_Continue;
+                    const CXCursorKind k = clang_getCursorKind(c);
+                    if (k == CXCursor_Namespace)
+                        return CXChildVisit_Recurse;
+                    if ((k == CXCursor_TypeAliasDecl || k == CXCursor_TypedefDecl) && clang_Cursor_hasAttrs(c)
+                        && annotation(c, "reflect:"))
+                        aliases.emplace(canonicalSpelling(clang_getTypedefDeclUnderlyingType(c)), c);
+                    return CXChildVisit_Continue;
+                },
+                nullptr);
+            return aliases;
         }
 
         // The REFLECT declaration behind a type as written: through typedefs and
         // aliases first (a REFLECT alias of a template instantiation carries the
-        // annotation itself), then the canonical class / enum. Null if none.
+        // annotation itself), then the canonical class / enum, then any alias of it.
+        // Null if none.
         CXCursor reflectedDecl(CXType t)
         {
             for (int guard = 0; guard < 16; ++guard)
@@ -372,8 +393,26 @@ namespace reflectgen
                 }
                 break;
             }
-            const CXCursor d = clang_getTypeDeclaration(clang_getCanonicalType(t));
-            return (!clang_Cursor_isNull(d) && annotation(d, "reflect:")) ? d : clang_getNullCursor();
+            const CXType canon = clang_getCanonicalType(t);
+            const CXCursor d = clang_getTypeDeclaration(canon);
+            if (clang_Cursor_isNull(d) || annotation(d, "reflect:"))
+                return d;
+            if (canon.kind == CXType_Record || canon.kind == CXType_Enum)
+            {
+                const auto& aliases = reflectedAliases(clang_Cursor_getTranslationUnit(d));
+                const auto it = aliases.find(canonicalSpelling(canon));
+                if (it != aliases.end())
+                    return it->second;
+            }
+            return clang_getNullCursor();
+        }
+
+        bool isReflectedFlagsEnum(CXType t)
+        {
+            if (t.kind != CXType_Enum)
+                return false;
+            const CXCursor d = reflectedDecl(t);
+            return !clang_Cursor_isNull(d) && hasOpt(parseOpts(*annotation(d, "reflect:")), "flags");
         }
 
         // Does the REFLECT type behind `t` get flecs meta (meta, or a component
@@ -871,7 +910,7 @@ namespace reflectgen
                 || clang_getCursorResultType(m).kind == CXType_Void)
             {
                 error(f.loc, "PROP on a method needs a non-static const getter without parameters ('" + f.getter
-                                 + "'); METHOD reflects any other method");
+                                 + "'); FUNC reflects any other method");
                 return;
             }
             if (!reachable(k, lv, m, "getter '" + f.getter + "'", lv.isFinal()))
@@ -1026,7 +1065,7 @@ namespace reflectgen
             const std::string what = "method '" + m.name + "'";
             if (clang_getCursorKind(c) == CXCursor_FunctionTemplate)
             {
-                error(m.loc, "METHOD on the template '" + m.name + "': a function template has no address to register");
+                error(m.loc, "FUNC on the template '" + m.name + "': a function template has no address to register");
                 return;
             }
             if (!reachable(k, lv, c, what, lv.isFinal()))
@@ -1056,7 +1095,7 @@ namespace reflectgen
             if (lv.isFinal())
             {
                 checkKeys(On::Method, m.attrs, m.loc, "on " + what);
-                needValues(m.attrs, m.loc, "METHOD");
+                needValues(m.attrs, m.loc, "FUNC");
             }
             k.r->methods.push_back(std::move(m));
         }
@@ -1191,7 +1230,7 @@ namespace reflectgen
             {
                 const auto prop = annotation(c, "prop:"), method = annotation(c, "method:");
                 if (prop && method)
-                    error(locOf(c), "'" + take(clang_getCursorSpelling(c)) + "' has both PROP and METHOD");
+                    error(locOf(c), "'" + take(clang_getCursorSpelling(c)) + "' has both PROP and FUNC");
                 else if (prop)
                     addAccessor(k, lv, c, *prop);
                 else if (method)
@@ -1239,7 +1278,7 @@ namespace reflectgen
         }
 
         // `c` is the struct's definition, or (concrete != nullptr) a REFLECT alias of a
-        // class template instantiation whose type is `*concrete`.
+        // struct or a class template instantiation, whose type is `*concrete`.
         void handleRecord(State& st, CXCursor c, const std::string& annot, const CXType* concrete = nullptr)
         {
             Record r;
@@ -1343,7 +1382,8 @@ namespace reflectgen
             st.items.push_back(std::move(it));
         }
 
-        void handleEnum(State& st, CXCursor c, const std::string& annot)
+        // `def` has the values: `c` itself, or the enum that the alias `c` names.
+        void handleEnum(State& st, CXCursor c, const std::string& annot, CXCursor def)
         {
             Enum e;
             e.loc = locOf(c);
@@ -1354,7 +1394,7 @@ namespace reflectgen
                 return;
             }
             e.doc = docOf(c);
-            const CXType underlying = clang_getEnumDeclIntegerType(c);
+            const CXType underlying = clang_getEnumDeclIntegerType(def);
             e.underlying = canonicalSpelling(underlying);
             e.isUnsigned = isInteger(clang_getCanonicalType(underlying).kind) && e.underlying.rfind("unsigned", 0) == 0;
             e.rttrName = cppString(e.scope.qualified);
@@ -1379,7 +1419,7 @@ namespace reflectgen
             if (!e.registered && e.component)
                 error(e.loc, "REFLECT: noregister contradicts component");
             clang_visitChildren(
-                c,
+                def,
                 [](CXCursor v, CXCursor, CXClientData d) {
                     if (clang_getCursorKind(v) != CXCursor_EnumConstantDecl || annotation(v, "noprop:"))
                         return CXChildVisit_Continue;
@@ -1442,7 +1482,7 @@ namespace reflectgen
                     if (k != CXCursor_FieldDecl && k != CXCursor_CXXMethod && k != CXCursor_Constructor)
                         return CXChildVisit_Continue;
                     const char* macro = annotation(m, "prop:")     ? "PROP"
-                                        : annotation(m, "method:") ? "METHOD"
+                                        : annotation(m, "method:") ? "FUNC"
                                         : annotation(m, "ctor:")   ? "CTOR"
                                                                    : nullptr;
                     if (!macro)
@@ -1487,8 +1527,10 @@ namespace reflectgen
                 if (auto a = annotation(c, "reflect:"))
                 {
                     const CXType u = clang_getCanonicalType(clang_getTypedefDeclUnderlyingType(c));
-                    if (u.kind != CXType_Record)
-                        error(locOf(c), "a REFLECT alias must name a class type");
+                    if (u.kind == CXType_Enum)
+                        handleEnum(*st, c, *a, clang_getTypeDeclaration(u));
+                    else if (u.kind != CXType_Record)
+                        error(locOf(c), "a REFLECT alias must name a class or an enum");
                     else if (clang_Type_getSizeOf(u) < 0)
                         error(locOf(c), "'" + take(clang_getTypeSpelling(u)) + "' could not be instantiated here");
                     else
@@ -1498,7 +1540,7 @@ namespace reflectgen
             case CXCursor_EnumDecl:
                 if (clang_isCursorDefinition(c))
                     if (auto a = annotation(c, "reflect:"))
-                        handleEnum(*st, c, *a);
+                        handleEnum(*st, c, *a, c);
                 return CXChildVisit_Continue;
             case CXCursor_FunctionDecl:
                 if (auto a = annotation(c, "reflect:"))
@@ -1511,7 +1553,7 @@ namespace reflectgen
                 return CXChildVisit_Continue;
             case CXCursor_CXXMethod:
                 if (annotation(c, "reflect:"))
-                    error(locOf(c), "REFLECT on the method '" + take(clang_getCursorSpelling(c)) + "': use METHOD");
+                    error(locOf(c), "REFLECT on the method '" + take(clang_getCursorSpelling(c)) + "': use FUNC");
                 return CXChildVisit_Continue;
             default:
                 return CXChildVisit_Continue;

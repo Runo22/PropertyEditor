@@ -55,6 +55,7 @@
 #define REFLECT_WITH_RPE 1
 #include <rpe/core/EditorHints.h>
 #include <rpe/core/FlagsSupport.h>
+#include <rpe/core/Log.h>
 #include <rpe/core/OptionalSupport.h>
 #include <rpe/core/TypeBridge.h>
 static_assert(reflect::hint::Min == rpe::hint::Min && reflect::hint::ReadOnly == rpe::hint::ReadOnly,
@@ -172,6 +173,19 @@ namespace reflect
             }
         };
 
+        // Something its developer should know: to rpe's log (rpe::setLogHandler) if rpe is
+        // there, else to flecs'.
+        inline void warn(const std::string& text)
+        {
+#if REFLECT_WITH_RPE
+            rpe::logf(rpe::LogLevel::Warning, "reflect", "%s", text.c_str());
+#elif REFLECT_WITH_FLECS
+            ecs_warn("reflect: %s", text.c_str());
+#else
+            std::fprintf(stderr, "reflect: %s\n", text.c_str());
+#endif
+        }
+
         inline bool& rttrDone()
         {
             static bool done = false;
@@ -199,10 +213,8 @@ namespace reflect
         {
             static std::set<std::string> told;
             if (told.insert(type).second)
-                std::fprintf(stderr,
-                             "reflect: %s is not described to flecs, so members like %s are left out of flecs "
-                             "meta (and of save_world). Call reflect::%s(world) in the host.\n",
-                             type, member, fix);
+                warn(std::string(type) + " is not described to flecs, so members like " + member
+                     + " are left out there (and by save_world). Call reflect::" + fix + "(world) in the host.");
         }
 #endif
     } // namespace detail
@@ -330,6 +342,19 @@ namespace reflect
         return out;
     }
 
+    namespace detail
+    {
+        inline bool inRttrAlready(const rttr::type& t)
+        {
+            if (t.is_enumeration())
+                return t.get_enumeration().is_valid();
+            for (const rttr::property& p : t.get_properties())
+                if (p.get_declaring_type() == t)
+                    return true;
+            return false;
+        }
+    } // namespace detail
+
     // RTTR + rpe bridges for every type of this module. Safe to call again: RTTR is
     // registered once per load (FreeLibrary undoes it), bridges are idempotent.
     inline void register_types()
@@ -340,6 +365,12 @@ namespace reflect
         {
             if (doRttr && e->rttr)
             {
+                // RTTR keeps the first of two registrations, without a word.
+                if (e->type && detail::inRttrAlready(e->type()))
+                {
+                    detail::warn(std::string(e->name) + " is already registered with RTTR, by an RTTR_REGISTRATION or "
+                                 "another module. What that says counts, and the annotations don't: remove it.");
+                }
                 e->rttr();
             }
             if (e->bridge)
@@ -790,7 +821,7 @@ namespace reflect
     //     struct has a member of it. Take that away first; plugins that build on each
     //     other are unloaded in reverse.
     // `notes` says which, and what was removed besides the first two points; without it,
-    // the reason for a false goes to flecs' log.
+    // the reason for a false goes to the log.
     [[nodiscard]] inline bool unregister_world(flecs::world& world, std::vector<std::string>* notes = nullptr)
     {
         ecs_world_t* w = world.c_ptr();
@@ -803,7 +834,7 @@ namespace reflect
             if (notes)
                 notes->push_back(why);
             else
-                ecs_warn("reflect: %s; nothing is removed", why.c_str());
+                detail::warn(why + "; nothing is removed");
         };
         if (!detail::changesAtOnce(w))
         {

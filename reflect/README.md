@@ -20,7 +20,7 @@ namespace game
         PROP(label = "Phase of flight") Phase phase = Phase::Ground;
         double cache = 0;                       // not a PROP: not reflected
 
-        METHOD() void boost(double by) { thrust += by; }
+        FUNC() void boost(double by) { thrust += by; }
     };
 }
 ```
@@ -73,6 +73,7 @@ times faster: `reflect_set_defaults(PREINCLUDE <QtWidgets/QtWidgets>)`.
 
 | I want to… | Read |
 |---|---|
+| add it to a project that uses PropertyEditor already, step by step (in Turkish) | [docs/integration.md](docs/integration.md) |
 | know every annotation and what it does | [docs/annotations.md](docs/annotations.md) |
 | choose folders, headers, options; understand an error CMake gave me | [docs/cmake.md](docs/cmake.md) |
 | load, unload and hot-reload plugins safely | [docs/plugins.md](docs/plugins.md) |

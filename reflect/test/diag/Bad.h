@@ -21,8 +21,8 @@ struct REFLECT() Acc
 };
 struct REFLECT() Methods2
 {
-    template <class T> METHOD() void generic(T);
-    PROP() METHOD() int both() const { return 0; }
+    template <class T> FUNC() void generic(T);
+    PROP() FUNC() int both() const { return 0; }
     REFLECT() void wrong() {}
 };
 class REFLECT() Ctors
@@ -44,5 +44,5 @@ struct REFLECT() Holds { PROP() std::mutex lock; };
 class Keeper { struct REFLECT() Inner { PROP() int a = 0; }; };
 struct REFLECT() Twice { PROP(min = 0, min = 1) int a = 0; };
 struct Unmarked { PROP() int a = 0; };
-struct Unmarked2 { METHOD() void f(); };
+struct Unmarked2 { FUNC() void f(); };
 struct REFLECT(editable, noregister) Contradiction2 { PROP() int a = 0; };

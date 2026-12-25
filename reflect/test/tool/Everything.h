@@ -30,7 +30,7 @@ namespace demo
         {
             PROP(step = 0.5) T x{};
             PROP() T y{};
-            METHOD() T length() const { return x; }
+            FUNC() T length() const { return x; }
         };
         using Vec2 REFLECT(meta) = Vec2T<float>;
     }
@@ -40,7 +40,7 @@ namespace demo
     {
         PROP(min = 0) int id = 0;
         PROP(name = "kind") const std::string& getKind() const { return kind_; }
-        METHOD() void reset() {}
+        FUNC() void reset() {}
 
     protected:
         PROP() bool hidden = false;
@@ -81,10 +81,10 @@ namespace demo
         void setSpeed(float) {}
 
         /// Goes there.
-        METHOD(label = "Move") bool moveTo(const math::Vec2& target, float speed = 1) noexcept;
-        METHOD() static int count(std::vector<std::string> names);
-        METHOD() void over(int a);
-        METHOD(name = "over2") void over(double a) const;
+        FUNC(label = "Move") bool moveTo(const math::Vec2& target, float speed = 1) noexcept;
+        FUNC() static int count(std::vector<std::string> names);
+        FUNC() void over(int a);
+        FUNC(name = "over2") void over(double a) const;
 
     private:
         PROP(readonly) int secret = 0;

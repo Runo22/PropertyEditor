@@ -27,7 +27,7 @@
 //      struct REFLECT(component) Door
 //      {
 //          CTOR() explicit Door(float width);   // rttr: create
-//          METHOD() void open(float speed);     // rttr: invoke
+//          FUNC() void open(float speed);     // rttr: invoke
 //          PROP(setter = setAngle) float getAngle() const; // a property "angle"
 //      };
 //
@@ -41,7 +41,7 @@
 #define REFLECT(...) [[clang::annotate("reflect:" #__VA_ARGS__)]]
 #define REFLECT_PROP(...) [[clang::annotate("prop:" #__VA_ARGS__)]]
 #define REFLECT_NOPROP [[clang::annotate("noprop:")]]
-#define REFLECT_METHOD(...) [[clang::annotate("method:" #__VA_ARGS__)]]
+#define REFLECT_FUNC(...) [[clang::annotate("method:" #__VA_ARGS__)]]
 #define REFLECT_CTOR(...) [[clang::annotate("ctor:" #__VA_ARGS__)]]
 #else
 // struct REFLECT(...) T, enum class REFLECT(...) E, REFLECT() void function();
@@ -51,7 +51,7 @@
 #define REFLECT(...)
 #define REFLECT_PROP(...)
 #define REFLECT_NOPROP
-#define REFLECT_METHOD(...)
+#define REFLECT_FUNC(...)
 #define REFLECT_CTOR(...)
 #endif
 
@@ -61,7 +61,7 @@
 #if defined(REFLECT_PARSE)
 #define PROP(...) [[clang::annotate("prop:" #__VA_ARGS__)]]
 #define NOPROP [[clang::annotate("noprop:")]]
-#define METHOD(...) [[clang::annotate("method:" #__VA_ARGS__)]]
+#define FUNC(...) [[clang::annotate("method:" #__VA_ARGS__)]]
 #define CTOR(...) [[clang::annotate("ctor:" #__VA_ARGS__)]]
 #else
 // PROP(...) type member;   PROP(...) type getX() const;   Enumerator PROP(...) = 1,
@@ -72,9 +72,9 @@
 // NOPROP type member;   Enumerator NOPROP
 //   left out of a type with REFLECT(all), or of an enum
 #define NOPROP
-// METHOD(...) type method(...);
+// FUNC(...) type method(...);
 //   name =, label =, tooltip =, meta.<yours> =
-#define METHOD(...)
+#define FUNC(...)
 // CTOR(...) T(...);
 //   policy = shared | object | raw
 #define CTOR(...)

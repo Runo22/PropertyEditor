@@ -7,6 +7,7 @@
 #include "game/Features.h"
 #include "game/QtThings.h"
 #include "game/Edges.h"
+#include "game/External.h"
 #include "game/Settings.h"
 #include "host_types.h"
 
@@ -15,6 +16,12 @@
 #else
 #define PLUGIN_API extern "C" __attribute__((visibility("default")))
 #endif
+
+RTTR_REGISTRATION
+{
+    rttr::registration::class_<game::ByHand>("game::ByHand")
+        .property("a", &game::ByHand::a)(rttr::metadata(rpe::hint::Label, std::string("By hand")));
+}
 
 // Of no interest to anyone else, so not reflected. Its destructor is code of this module.
 struct Notebook

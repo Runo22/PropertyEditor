@@ -56,6 +56,14 @@ endfunction()
 add_game_plugin(game_plugin)
 add_game_plugin(game_plugin_v2 GAME_PLUGIN_V2)
 
+# The macros must get along with those of Qt and Windows, included before or after.
+foreach(_order FIRST LAST)
+    add_library(macros_${_order} OBJECT macros.cpp)
+    target_link_libraries(macros_${_order} PRIVATE reflect::runtime rpe::core)
+    target_compile_definitions(macros_${_order} PRIVATE REFLECT_${_order})
+    target_compile_options(macros_${_order} PRIVATE $<IF:$<BOOL:${MSVC}>,/WX,-Werror>)
+endforeach()
+
 add_executable(host host_main.cpp)
 target_link_libraries(host PRIVATE reflect::runtime rpe::core flecs::flecs RTTR::Core ${CMAKE_DL_LIBS})
 

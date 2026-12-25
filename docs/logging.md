@@ -90,6 +90,7 @@ runtime thread creates the mirror, so the mirror's first messages reach it.
 | | Trace | `pins.txt:9: <line> shows nothing (no entity has it now)` for a line that became unmatched |
 | `rpe.mirror` | Warning | a required component not found / ambiguous; a prefab group tag not found / on no prefab; a pair that couldn't be added. Each once per name, not per frame. Also once when the pin list matches more than 2000 fields (the lines after that show nothing) |
 | `rpe.browser` | Warning | a pair the browser couldn't add |
+| `reflect` | Warning | from code that [reflect](../reflect/README.md) generated: a type registered with RTTR twice, a `std` or Qt type the host hasn't described to flecs, a plugin that can't be unloaded yet, and who still uses it |
 | `rpe.settings` | Warning | `PinnedPropertiesWidget could not save its settings to …`, once per widget |
 
 **Why a line that shows nothing is only Trace:** at startup, before the

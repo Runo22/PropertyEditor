@@ -127,7 +127,7 @@ namespace reflectgen
                 { On::Field, "field", "PROP",
                   { "min", "max", "step", "decimals", "label", "tooltip", "readonly", "editor", "slider", "color",
                     "file", "savefile", "dir", "text", "flags", "name", "setter", "units", "category" } },
-                { On::Method, "method", "METHOD", { "name", "label", "tooltip" } },
+                { On::Method, "method", "FUNC", { "name", "label", "tooltip" } },
                 { On::Constructor, "constructor", "CTOR", { "policy", "label", "tooltip" } },
                 { On::Function, "function", "REFLECT", { "name", "label", "tooltip", "noregister" } },
                 { On::Enumerator, "value", "PROP", { "label", "tooltip" } },

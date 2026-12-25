@@ -850,7 +850,8 @@ function(_reflect_check_owners)
             endif()
         endif()
     endforeach()
-    set(_fix "Link reflect::module to the exe or DLL they belong to, or name their folder: reflect_generate(<target> DIRS ...). "
+    set(_fix "Link reflect::module to the exe or DLL they belong to, or name their folder: reflect_generate(<target> DIRS ...), "
+             "or the headers themselves: reflect_generate(<target> HEADERS <pattern>...). "
              "To leave them out: reflect_set_defaults(EXCLUDE <regex>).")
     string(CONCAT _fix ${_fix})
     if(_sure)

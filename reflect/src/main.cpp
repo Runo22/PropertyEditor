@@ -1,4 +1,4 @@
-// reflectgen — reads the REFLECT / PROP / METHOD annotations (reflect/Reflect.h) of
+// reflectgen — reads the REFLECT / PROP / FUNC annotations (reflect/Reflect.h) of
 // one header and writes code from them:
 //   * a .cpp registering the types with RTTR, flecs and the rpe property editor,
 //   * whatever your own templates make of the model (docs/templates.md),
@@ -406,7 +406,7 @@ namespace
     {
         if (text.find("reflect/Reflect.h") == std::string::npos)
             return false;
-        for (const char* macro : { "PROP(", "METHOD(", "CTOR(" })
+        for (const char* macro : { "PROP(", "FUNC(", "CTOR(" })
             if (text.find(macro) != std::string::npos)
                 return true;
         return false;

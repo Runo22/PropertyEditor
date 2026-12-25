@@ -14,11 +14,11 @@ foreach(expected
         "field 'secret' is private to its class, so PDerived cannot register it"
         "setter 'set' is overloaded"
         "PROP on a method needs a non-static const getter"
-        "METHOD on the template 'generic'"
-        "has both PROP and METHOD"
+        "FUNC on the template 'generic'"
+        "has both PROP and FUNC"
         "CTOR on a constructor of Ctors that is not public"
         "policy = 'unique' is not one of shared|object|raw"
-        "REFLECT on the method 'wrong': use METHOD"
+        "REFLECT on the method 'wrong': use FUNC"
         "add = is for a flecs component"
         "noregister contradicts component"
         "REFLECT on the function template 'freeTemplate'"
@@ -30,7 +30,7 @@ foreach(expected
         "'Keeper::Inner' is private in its class"
         "PROP key 'min' is given twice on field 'a'"
         "PROP has no effect: 'Unmarked' is not reflected; add REFLECT() to it"
-        "METHOD has no effect: 'Unmarked2' is not reflected"
+        "FUNC has no effect: 'Unmarked2' is not reflected"
         "noregister contradicts component / meta / editable")
     string(FIND "${out}" "${expected}" pos)
     if(pos EQUAL -1)

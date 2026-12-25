@@ -9,7 +9,7 @@
 | `REFLECT(...)` | a struct, class or enum (after the keyword), a `using` alias (after its name), a free function (in front) |
 | `PROP(...)` | a data member or a const getter (in front), an enumerator (after its name) |
 | `NOPROP` | a data member or enumerator to leave out |
-| `METHOD(...)` | a method (in front) |
+| `FUNC(...)` | a method (in front) |
 | `CTOR(...)` | a constructor (in front) |
 | `REFLECT_FRIEND` | inside a class: generated code may use its non-public members |
 | `REFLECT_BASES(...)` | inside a class: tells RTTR its bases ([below](#base-classes)) |
@@ -17,7 +17,7 @@
 Values are C++ expressions, copied into generated code inside the type's namespace,
 so your constants work: `PROP(max = kMaxSpeed)`. An unknown key is an error that
 names the closest known one, and so is a `PROP` in a type without `REFLECT`, which would
-do nothing. The names `PROP`, `NOPROP`, `METHOD` and `CTOR` can be
+do nothing. The names `PROP`, `NOPROP`, `FUNC` and `CTOR` can be
 switched off with `REFLECT_NO_SHORT_MACROS`; `REFLECT_PROP(...)` and so on always
 exist.
 
@@ -25,7 +25,8 @@ exist.
 
 - [Types](#types) · [Fields](#fields) · [Getters and setters](#getters-and-setters)
 - [Methods, constructors, functions](#methods-constructors-functions)
-- [Enums](#enums) · [Base classes](#base-classes) · [Templates](#class-templates)
+- [Enums](#enums) · [Base classes](#base-classes) · [Templates](#class-templates) ·
+  [Types you can't edit](#types-you-cant-edit)
 - [Metadata of your own](#metadata-of-your-own)
 - [What flecs gets](#what-flecs-gets) · [Limits](#limits)
 
@@ -61,8 +62,8 @@ PROP(min = 0, max = 100, step = 0.5, decimals = 2, slider) float intensity = 1;
 | Key | |
 |---|---|
 | `min`, `max`, `step`, `decimals` | limits and format of a number |
-| `units = "kN"` | shown after the value |
-| `category = "Output"` | the section it is listed under |
+| `units = "kN"` | the unit; flecs gets it, rpe doesn't show it yet |
+| `category = "Output"` | the section it belongs to; rpe doesn't show it yet |
 | `label = "..."`, `tooltip = "..."` | shown instead of the name; on hover |
 | `readonly` | shown, not edited |
 | `slider`, `color`, `file`, `savefile`, `dir`, `text` | a specific editor (`slider` needs `min` and `max`) |
@@ -97,8 +98,8 @@ getter (`getPower`, `get_power` → `power`).
 
 ```cpp
 CTOR() explicit Engine(double thrust);
-METHOD(tooltip = "Adds to the thrust") double boost(double by, int times);
-METHOD(name = "boostOnce") double boost(double by);           // an overload
+FUNC(tooltip = "Adds to the thrust") double boost(double by, int times);
+FUNC(name = "boostOnce") double boost(double by);           // an overload
 REFLECT() int addNumbers(int first, int second);              // a free function
 ```
 
@@ -122,7 +123,7 @@ enum class REFLECT(flags) Damage : uint32_t
 
 `flags` makes it a bitmask, `component` a flecs component; `name`, `rttr_name` and
 `noregister` as for types. Labels are stored as the enumeration's metadata
-`"Fire.DisplayName"` and `"Fire.Tooltip"`, where the property editor looks for them.
+`"Fire.DisplayName"` and `"Fire.Tooltip"`; rpe doesn't show them yet.
 
 ## Base classes
 
@@ -155,6 +156,22 @@ using Vec2f REFLECT(meta) = Vec2T<float>;
 ```
 
 The annotations come from the template, the types from the instantiation.
+
+## Types you can't edit
+
+A struct or an enum in a header that some other tool writes, or that is somebody else's:
+reflect it from a header of your own, through an alias.
+
+```cpp
+#include "ModelA_types.h"                                  // stays as it is
+
+using Pos    REFLECT(meta, all)      = ::Bus_Pos;          // a struct inside of the last one
+using Mode   REFLECT()               = ::Mode_T;           // an enum
+using Inputs REFLECT(component, all) = ::ExtU_ModelA_T;
+```
+
+RTTR gives the type the alias's name, flecs its own; `rttr_name` and `name` change that.
+The fields can't be given hints one by one.
 
 ## Metadata of your own
 

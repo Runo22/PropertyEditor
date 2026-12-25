@@ -7,6 +7,8 @@ EXPORTS
     clang_Cursor_getArgument
     clang_Cursor_getBriefCommentText
     clang_Cursor_getNumArguments
+    clang_Cursor_getTranslationUnit
+    clang_Cursor_hasAttrs
     clang_Cursor_isAnonymous
     clang_Cursor_isAnonymousRecordDecl
     clang_Cursor_isBitField
@@ -14,6 +16,7 @@ EXPORTS
     clang_Cursor_isNull
     clang_File_isEqual
     clang_Location_isFromMainFile
+    clang_Location_isInSystemHeader
     clang_Type_getNamedType
     clang_Type_getNumTemplateArguments
     clang_Type_getSizeOf

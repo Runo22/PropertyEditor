@@ -68,7 +68,7 @@ namespace reflectgen
         bool usesQt = false; // stdType needs reflect/Qt.h
     };
 
-    // METHOD(...) inside a type, or REFLECT(...) on a free function.
+    // FUNC(...) inside a type, or REFLECT(...) on a free function.
     struct Method
     {
         Scope scope;            // free functions only

@@ -64,7 +64,7 @@ namespace reflect
             a.begin = a.end = reinterpret_cast<std::uintptr_t>(inside);
             dl_iterate_phdr(
                 [](dl_phdr_info* m, std::size_t, void* data) {
-                    auto& a = *static_cast<Addresses*>(data);
+                    auto& found = *static_cast<Addresses*>(data);
                     Addresses all;
                     for (int i = 0; i < m->dlpi_phnum; ++i)
                         if (m->dlpi_phdr[i].p_type == PT_LOAD)
@@ -73,9 +73,9 @@ namespace reflect
                             all.begin = all.end ? std::min(all.begin, begin) : begin;
                             all.end = std::max<std::uintptr_t>(all.end, begin + m->dlpi_phdr[i].p_memsz);
                         }
-                    if (a.begin < all.begin || a.begin >= all.end)
+                    if (found.begin < all.begin || found.begin >= all.end)
                         return 0;
-                    a = all;
+                    found = all;
                     return 1;
                 },
                 &a);

@@ -9,6 +9,7 @@
 #include <rttr/type>
 #include <flecs.h>
 #include <rpe/core/EditorHints.h>
+#include <rpe/core/Log.h>
 #include <rpe/core/ReadOnly.h>
 #include <cstdio>
 #ifdef _WIN32
@@ -107,6 +108,11 @@ int main(int argc, char** argv)
         std::printf("usage: host <game_plugin> <game_plugin_v2>\n");
         return 2;
     }
+    std::vector<std::string> logged; // what reflect tells the host's logger
+    rpe::setLogHandler([&logged](rpe::LogLevel, const char* category, const QString& message) {
+        if (std::string(category) == "reflect")
+            logged.push_back(message.toStdString());
+    });
     flecs::world world;
     // std::string / std::vector descriptions belong to a module that never
     // unloads: the host, before any plugin.
@@ -124,8 +130,12 @@ int main(int argc, char** argv)
         std::printf("── round %d (%s)\n", round, v2 ? "v2" : "v1");
         Plugin p;
         check("plugin loads", p.open(builds[round - 1]));
-        check("26 reflected types linked in the plugin's own list", p.count() == 26);
+        check("30 reflected types linked in the plugin's own list", p.count() == 30);
+        logged.clear();
         p.load(&world);
+        check("a type that is registered with RTTR by hand, too: that counts, and the log says so",
+              logged.size() == 1 && logged[0].find("game::ByHand is already registered") != std::string::npos
+                  && metaText(rttr::type::get_by_name("game::ByHand").get_property("a").get_metadata(rpe::hint::Label)) == "By hand");
         if (!snapshot.empty())
         {
             std::vector<std::string> problems;
@@ -216,12 +226,12 @@ int main(int argc, char** argv)
                     s += i.get_name().to_string() + ";";
                 return s;
             };
-            check("METHOD: overloads, parameter names, metadata",
+            check("FUNC: overloads, parameter names, metadata",
                   engine.get_method("boost").invoke(made, 2.5, 4).to_double() == 35.0
                       && engine.get_method("boostOnce").invoke(made, 1.0).to_double() == 36.0
                       && params(engine.get_method("boost")) == "by;times;"
                       && metaText(engine.get_method("boost").get_metadata(rpe::hint::Tooltip)) == "Adds to the thrust");
-            check("METHOD: static", engine.get_method("describe").invoke({}, std::string("the ")).to_string() == "the engine");
+            check("FUNC: static", engine.get_method("describe").invoke({}, std::string("the ")).to_string() == "the engine");
             check("REFLECT on a free function",
                   rttr::type::invoke("game::addNumbers", { 2, 3 }).to_int() == 5
                       && params(rttr::type::get_global_method("game::addNumbers")) == "first;second;");
@@ -288,6 +298,28 @@ int main(int argc, char** argv)
                                                      && !versioned.get_property("value").is_readonly());
         }
         {
+            // External.h: types of a header written by another tool, through aliases
+            const rttr::type inputs = rttr::type::get_by_name("game::Inputs"), mode = rttr::type::get_by_name("game::Mode");
+            const flecs::entity ic = world.lookup("ExtU_ModelA_T"), model = world.entity("Model");
+            check("types reflected through an alias: a struct and an enum",
+                  inputs.get_property("throttle").is_valid() && inputs.get_property("gains").is_valid()
+                      && inputs.get_property("pos").get_type() == rttr::type::get_by_name("game::Pos")
+                      && inputs.get_property("mode").get_type() == mode && mode.get_enumeration().get_names().size() == 3);
+            check("...known to flecs by their own name, and to rpe", ic.is_valid() && rpe::TypeBridge::resolveByName("ExtU_ModelA_T") == inputs);
+            const char* text = "{\"throttle\":0.5, \"gains\":[1, 2, 3], \"pos\":{\"x\":4, \"y\":5}, \"mode\":\"Mode_On\"}";
+            if (round == 1 && ic)
+            {
+                model.add(ic);
+                ecs_ptr_from_json(world.c_ptr(), ic, ecs_get_mut_id(world.c_ptr(), model, ic), text, nullptr);
+            }
+            char* j = ic ? ecs_ptr_to_json(world.c_ptr(), ic, ecs_get_id(world.c_ptr(), model, ic)) : nullptr;
+            const std::string got = j ? j : "";
+            ecs_os_free(j);
+            check("...described to flecs, with the struct inside, and kept across reloads", got == text);
+            if (got != text)
+                std::printf("    %s\n", got.c_str());
+        }
+        {
             // QtThings.h
             const flecs::entity qc = world.lookup("game::QtThings"), sign = world.entity("Sign");
             const auto json = [&] {
@@ -349,7 +381,7 @@ int main(int argc, char** argv)
                 if (reflect::metadata(t, "group"))
                     settings.push_back(t);
             check("reflect::types(): the plugin's settings are found by their metadata",
-                  all.size() == 25 && settings.size() == 1 && settings[0].get_name() == "game::RecorderSettings"
+                  all.size() == 29 && settings.size() == 1 && settings[0].get_name() == "game::RecorderSettings"
                       && metaText(reflect::metadata(settings[0], "group")) == "Output/Flight Recorder");
             const rttr::type s = rttr::type::get_by_name("game::RecorderSettings");
             const rttr::property address = s.get_property("address"), rate = s.get_property("rate"), player = s.get_property("player");
@@ -503,6 +535,9 @@ int main(int argc, char** argv)
             check("unloading while a system of the host uses one of its types is refused, and says which",
                   !p.unload(&world, &notes) && notes.size() == 1 && notes[0].find("'HostSystem' still uses 'game::Light'") != std::string::npos
                       && lamp.has(lightComp) && world.lookup("PluginSystem"));
+            logged.clear();
+            check("without a list for the notes, the reason goes to the log",
+                  !p.unload(&world, nullptr) && logged.size() == 1 && logged[0].find("still uses 'game::Light'") != std::string::npos);
             user.destruct();
             notes.clear();
             const flecs::entity holder = world.component("HostHolder").member(lightComp, "light");
@@ -554,6 +589,7 @@ int main(int argc, char** argv)
         check("one std::vector<int> component in the world (host's)", vecInt == 1);
         check("module-owned std::vector<Vec2f> removed with the plugin", vecVec2 == 0);
     }
+    rpe::setLogHandler({});
     std::printf("%s (%d failure(s))\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;
 }

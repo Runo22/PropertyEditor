@@ -99,6 +99,17 @@ Asked for on the way:
   makes the host their owner; `reflect::own_types<...>()` for others.
 - **flecs** gets `min` + `max` as value range and `units` as a unit.
 - **New errors:** a key given twice, `PROP` in a type without `REFLECT`.
+- **A guide for the user's project** (Turkish, asked for on 2026-12-25; the user integrates
+  from scratch): [integration.md](../reflect/docs/integration.md). Its steps were carried
+  out on a small project that used PropertyEditor by hand before. That showed:
+  - `METHOD` is a macro of Qt's, too; it is `FUNC` now (`test/macros.cpp` compiles all of
+    them next to Qt's and Windows' headers).
+  - RTTR silently keeps the first of two registrations, so a hand-written one that was
+    forgotten wins over the annotations. `register_types()` says so in the log.
+  - Types of headers that can't be edited (written by another tool) can be reflected
+    through an alias, enums and structs inside of structs included.
+  - Messages go to rpe's log, category `reflect`.
+  - CI builds at `/W4` and fails on a warning from reflect's headers or generated code.
 
 **Coming from `tools/reflectgen`:** `add_subdirectory(<PropertyEditor>/reflect)` instead
 of `.../tools/reflectgen`, and look at what `unregister_world()` returns. The macros,
@@ -113,7 +124,8 @@ Worth knowing:
   fields compile in 5 s instead of 33 s (GCC `-O2`).
 - `create` (the default constructor in RTTR) is opt-in: about 0.6 s per type.
 - The new hints use the key values of `rpe::hint`. rpe shows units, sections and
-  enumerator labels once `claude/vigilant-knuth-x82dhh` is merged (tried: `12.5 kN`).
+  enumerator labels once `claude/vigilant-knuth-x82dhh` is merged (tried: `12.5 kN`);
+  `reflect/docs/annotations.md` says "not yet" about them until then.
 - Vendored: inja 3.5.0, nlohmann/json 3.11.3 (`reflect/third_party`, unmodified).
 - Lines of only `{% %}` tags are dropped by our own code (`dropTagLines`), because
   inja's trimming also eats blanks in the middle of a line.

@@ -43,7 +43,7 @@ nothing: no squiggles in your headers, and completion, *Go To Definition* and
   #define REFLECT(...)
   #define PROP(...)
   #define NOPROP
-  #define METHOD(...)
+  #define FUNC(...)
   #define CTOR(...)
   #define REFLECT_FRIEND
   #define REFLECT_BASES(...)
