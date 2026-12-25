@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-25 (`reflect/`: settings, unloading plugins, no LLVM to install; on branch `claude/upbeat-brahmagupta-1nklj1`)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-25 (`reflect/`: settings, unloading plugins, no LLVM to install; on branch `reflectgen`)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -8,9 +8,9 @@ session.
 | Branch | State |
 |---|---|
 | `master` | Default and integration branch (`main` no longer exists). Has everything below. |
-| `claude/upbeat-brahmagupta-1nklj1` | `master` + `reflectgen`, reworked into `reflect/` (below). Not merged yet. With `claude/vigilant-knuth-x82dhh` only this file conflicts; the two were built and tried together. |
+| `reflectgen` | `master` + `reflect/`, the code generator (below). The user had it pushed here on 2026-12-25 and has not merged it into `master` yet. With `claude/vigilant-knuth-x82dhh` only this file conflicts; the two were built and tried together. |
+| `claude/upbeat-brahmagupta-1nklj1` | Where `tools/reflectgen` was reworked into `reflect/`. The same commits as `reflectgen`. |
 | `claude/vigilant-knuth-x82dhh` | `master` + a review of the repo, shared RTTR, units / sections / enum labels. Not merged yet; the user builds it on Windows first. |
-| `reflectgen` | The generator before the rework (`tools/reflectgen`). Obsolete once the branch above is merged. |
 | `claude/laughing-fermi-4q2r5l`, `new-features` | Fully contained in `master`. Safe to delete (not deleted yet). |
 
 ## Done
@@ -52,7 +52,7 @@ session.
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
 
-## Done on branch `claude/upbeat-brahmagupta-1nklj1` (2026-12-25): `reflect/`
+## Done on branch `reflectgen` (2026-12-25): `reflect/`
 
 The user wants one reflection / code generation tool for the whole project (plugins,
 RTTR, flecs, rpe metadata, later the settings), not a feature of the property editor,
@@ -99,6 +99,11 @@ Asked for on the way:
   makes the host their owner; `reflect::own_types<...>()` for others.
 - **flecs** gets `min` + `max` as value range and `units` as a unit.
 - **New errors:** a key given twice, `PROP` in a type without `REFLECT`.
+
+**Coming from `tools/reflectgen`:** `add_subdirectory(<PropertyEditor>/reflect)` instead
+of `.../tools/reflectgen`, and look at what `unregister_world()` returns. The macros,
+`reflect_generate()` and its options are the same; without `HEADERS` it now takes the
+target's whole folder, and `SCAN BUILD` is the default.
 
 `RPE_WITH_REFLECT=ON` adds it to a build that has PropertyEditor as a subproject.
 Docs: [../reflect/README.md](../reflect/README.md) and `reflect/docs/`.
