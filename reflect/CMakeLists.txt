@@ -2,28 +2,15 @@ cmake_minimum_required(VERSION 3.21) # DEPFILE with $<CONFIG>
 project(reflect LANGUAGES CXX)
 
 # ── reflectgen, the generator ────────────────────────────────────────────────
-# Only needs the libclang C API. On Windows the official LLVM installer ships it:
-# <LLVM>/include/clang-c, <LLVM>/lib/libclang.lib, <LLVM>/bin/libclang.dll.
-# Point LLVM_ROOT at the install if it is not in the default location.
+# Built here with the rest of the project; needs a libclang, which cmake/Libclang.cmake
+# finds (LLVM_ROOT, REFLECT_DOWNLOAD_LIBCLANG).
 #
-# REFLECTGEN_EXECUTABLE: use a reflectgen that is built already instead, so the
-# machine needs no LLVM headers and libraries (it must sit next to its libclang).
+# REFLECTGEN_EXECUTABLE: use a reflectgen that is built already instead.
 set(REFLECTGEN_EXECUTABLE "" CACHE FILEPATH "A prebuilt reflectgen; empty: build it here")
 
 if(NOT REFLECTGEN_EXECUTABLE)
-    set(LLVM_ROOT "" CACHE PATH "LLVM install prefix (contains include/clang-c and lib/libclang)")
-
-    file(GLOB _llvm_linux_roots /usr/lib/llvm-*)
-    set(_llvm_hints ${LLVM_ROOT} "$ENV{LLVM_ROOT}" "C:/Program Files/LLVM" ${_llvm_linux_roots} /usr/local/opt/llvm)
-
-    find_path(LIBCLANG_INCLUDE_DIR clang-c/Index.h HINTS ${_llvm_hints} PATH_SUFFIXES include)
-    find_library(LIBCLANG_LIBRARY NAMES libclang clang HINTS ${_llvm_hints} PATH_SUFFIXES lib)
-    if(NOT LIBCLANG_INCLUDE_DIR OR NOT LIBCLANG_LIBRARY)
-        message(FATAL_ERROR
-            "reflect needs libclang to parse headers. Install LLVM (Windows: the official LLVM installer; "
-            "Debian/Ubuntu: libclang-dev) and set LLVM_ROOT if it is not found, or point REFLECTGEN_EXECUTABLE at a "
-            "reflectgen that is built already.")
-    endif()
+    include(cmake/Libclang.cmake)
+    reflect_find_libclang(_libclang _libclang_dll)
 
     add_executable(reflectgen
         src/analyze.cpp
@@ -36,27 +23,26 @@ if(NOT REFLECTGEN_EXECUTABLE)
         src/parse.cpp
         src/templates.cpp)
     target_compile_features(reflectgen PRIVATE cxx_std_20)
-    target_include_directories(reflectgen SYSTEM PRIVATE third_party ${LIBCLANG_INCLUDE_DIR})
-    target_link_libraries(reflectgen PRIVATE ${LIBCLANG_LIBRARY})
+    target_include_directories(reflectgen SYSTEM PRIVATE third_party)
+    target_link_libraries(reflectgen PRIVATE ${_libclang})
     # Whatever the project around it switches on is not meant for this tool.
     set_target_properties(reflectgen PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF UNITY_BUILD OFF FOLDER reflect)
 
-    if(WIN32)
-        # libclang.dll must sit next to reflectgen.exe.
-        get_filename_component(_llvm_prefix "${LIBCLANG_INCLUDE_DIR}" DIRECTORY)
-        find_file(LIBCLANG_DLL libclang.dll HINTS "${_llvm_prefix}/bin" REQUIRED)
+    if(MSVC)
+        # The DLL stays where it is (src/libclang_dll.cpp).
+        file(TO_NATIVE_PATH "${_libclang_dll}" _libclang_dll)
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/libclang_path.h" @ONLY
+             CONTENT "#pragma once\n#define REFLECTGEN_LIBCLANG R\"(@_libclang_dll@)\"\n")
+        target_include_directories(reflectgen PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
+        target_sources(reflectgen PRIVATE src/libclang_dll.cpp src/reflectgen.manifest)
+        target_compile_options(reflectgen PRIVATE /utf-8 /bigobj)
+        target_link_options(reflectgen PRIVATE /DELAYLOAD:libclang.dll)
+        target_link_libraries(reflectgen PRIVATE delayimp)
+    elseif(WIN32)
         add_custom_command(TARGET reflectgen POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBCLANG_DLL}" "$<TARGET_FILE_DIR:reflectgen>")
-        if(MSVC)
-            # utf-8 literals; and a header without REFLECT is answered without ever
-            # loading the 100 MB DLL.
-            target_compile_options(reflectgen PRIVATE /utf-8 /bigobj)
-            target_sources(reflectgen PRIVATE src/reflectgen.manifest)
-            target_link_options(reflectgen PRIVATE /DELAYLOAD:libclang.dll)
-            target_link_libraries(reflectgen PRIVATE delayimp)
-        endif()
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_libclang_dll}" "$<TARGET_FILE_DIR:reflectgen>")
     else()
-        get_filename_component(_libclang_dir "${LIBCLANG_LIBRARY}" DIRECTORY)
+        get_filename_component(_libclang_dir "${_libclang}" DIRECTORY)
         set_target_properties(reflectgen PROPERTIES BUILD_RPATH "${_libclang_dir}")
     endif()
 endif()

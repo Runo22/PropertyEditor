@@ -2,10 +2,14 @@ name: probe (temporary)
 on:
   push:
     branches: ['claude/upbeat-brahmagupta-1nklj1']
-    paths: ['.github/workflows/probe.yml']
+    paths: ['.github/workflows/probe.yml', '.github/ci/probe.ps1']
 jobs:
   probe:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: What Visual Studio ships
@@ -13,69 +17,12 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           "VS: $vs"
-          $ll = "$vs\VC\Tools\Llvm"
-          Get-ChildItem $ll -ErrorAction SilentlyContinue | ForEach-Object { "  " + $_.Name }
-          foreach ($d in "$ll\x64", "$ll") {
-            "== $d"
-            foreach ($s in 'bin','lib','include') { if (Test-Path "$d\$s") { "-- $s"; Get-ChildItem "$d\$s" | ForEach-Object { "  {0} {1}" -f $_.Name, $_.Length } } else { "-- no $s" } }
-          }
-          "== every libclang under VS"
-          Get-ChildItem $vs -Recurse -Include libclang.dll,libclang.lib,Index.h -ErrorAction SilentlyContinue | ForEach-Object { "{0} {1}" -f $_.FullName, $_.Length }
-          "== builtin headers"
-          Get-ChildItem "$ll\x64\lib\clang" -ErrorAction SilentlyContinue | ForEach-Object { "{0}: {1} headers" -f $_.FullName, (Get-ChildItem "$($_.FullName)\include" -Recurse -File).Count }
-          "== official LLVM"
-          Get-ChildItem "C:\Program Files\LLVM\bin\libclang.dll","C:\Program Files\LLVM\lib\libclang.lib" | ForEach-Object { "{0} {1}" -f $_.FullName, $_.Length }
-          cmake --version
-      - name: Packages with libclang
-        shell: bash
-        run: |
-          mkdir -p pk && cd pk
-          for v in $(curl -s https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/index.json | tr -d '[]{}" ' | tr ',' '\n' | sed 's/versions://' | tail -6); do echo "nuget version $v"; done
-          V=$(curl -s https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/index.json | tr -d '[]{}" ' | tr ',' '\n' | sed 's/versions://' | grep -v '[a-z]' | tail -1)
-          curl -sSL -o n.zip "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/$V/libclang.runtime.win-x64.$V.nupkg" && ls -l n.zip && sha256sum n.zip && unzip -l n.zip
-      - name: Build reflectgen
+          Get-ChildItem "$vs\VC\Tools\Llvm" -Recurse -Include libclang.dll,libclang.lib,Index.h -ErrorAction SilentlyContinue | ForEach-Object { "{0} {1}" -f $_.FullName, $_.Length }
+          Get-ChildItem "$vs\VC\Tools\Llvm\*\lib\clang","$vs\VC\Tools\Llvm\lib\clang" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          Get-ChildItem "$vs\VC\Tools\MSVC" | ForEach-Object { "MSVC " + $_.Name }
+      - name: Every libclang
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSDIR=%%i
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S reflect -B b -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
-          cmake --build b || exit /b 1
-      - name: Does libclang need its own headers?
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          @'
-          #pragma once
-          #include <reflect/Reflect.h>
-          #include <algorithm>
-          #include <atomic>
-          #include <chrono>
-          #include <expected>
-          #include <filesystem>
-          #include <format>
-          #include <functional>
-          #include <memory_resource>
-          #include <mutex>
-          #include <ranges>
-          #include <thread>
-          #include <unordered_map>
-          #include <intrin.h>
-          #include <immintrin.h>
-          #include <windows.h>
-          struct REFLECT(all) Heavy { int a = 0; float b[4]; };
-          '@ | Set-Content heavy.h
-          $msvc = (Get-ChildItem "$vs\VC\Tools\MSVC" | Sort-Object Name | Select-Object -Last 1).FullName
-          $sdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-          $inc = "/I$PWD\reflect\include", "/I$msvc\include", "/I$sdk\ucrt", "/I$sdk\um", "/I$sdk\shared"
-          function Try-It($name, $extra) {
-            "=== $name"
-            $sw = [Diagnostics.Stopwatch]::StartNew()
-            & .\b\reflectgen.exe heavy.h -o heavy.cpp --verbose -- --driver-mode=cl /std:c++latest /EHsc @inc @extra 2>&1 | Select-String -Pattern 'warning|error' | Select-Object -First 25 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }
-            "exit $LASTEXITCODE, $($sw.ElapsedMilliseconds) ms"
-          }
-          Try-It "libclang.dll next to the exe, nothing else" @()
-          $res = (Get-ChildItem "C:\Program Files\LLVM\lib\clang" | Select-Object -First 1).FullName
-          Try-It "with -resource-dir $res" @("-Xclang", "-resource-dir", "-Xclang", $res)
-          $vsres = (Get-ChildItem "$vs\VC\Tools\Llvm\x64\lib\clang" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          if ($vsres) { Try-It "with Visual Studio's resource dir $vsres" @("-Xclang", "-resource-dir", "-Xclang", $vsres) }
-          exit 0
+          pwsh -File .github\ci\probe.ps1
