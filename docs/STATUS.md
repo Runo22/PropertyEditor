@@ -8,7 +8,7 @@ session.
 | Branch | State |
 |---|---|
 | `master` | Default and integration branch (`main` no longer exists). Has everything below. |
-| `claude/upbeat-brahmagupta-1nklj1` | `master` + `reflectgen`, reworked into `reflect/` (below). Not merged yet. Merges into `claude/vigilant-knuth-x82dhh` without conflicts. |
+| `claude/upbeat-brahmagupta-1nklj1` | `master` + `reflectgen`, reworked into `reflect/` (below). Not merged yet. With `claude/vigilant-knuth-x82dhh` only this file conflicts; the two were built and tried together. |
 | `claude/vigilant-knuth-x82dhh` | `master` + a review of the repo, shared RTTR, units / sections / enum labels. Not merged yet; the user builds it on Windows first. |
 | `reflectgen` | The generator before the rework (`tools/reflectgen`). Obsolete once the branch above is merged. |
 | `claude/laughing-fermi-4q2r5l`, `new-features` | Fully contained in `master`. Safe to delete (not deleted yet). |
@@ -83,8 +83,8 @@ Worth knowing:
 - Every property is registered by a call that isn't inlined, not by RTTR's chain: 400
   fields compile in 5 s instead of 33 s (GCC `-O2`).
 - `create` (the default constructor in RTTR) is opt-in: about 0.6 s per type.
-- The new hints use the key values of `rpe::hint`, so rpe shows units, sections and
-  enumerator labels only once `claude/vigilant-knuth-x82dhh` is merged.
+- The new hints use the key values of `rpe::hint`. rpe shows units, sections and
+  enumerator labels once `claude/vigilant-knuth-x82dhh` is merged (tried: `12.5 kN`).
 - Vendored: inja 3.5.0, nlohmann/json 3.11.3 (`reflect/third_party`, unmodified).
 - Lines of only `{% %}` tags are dropped by our own code (`dropTagLines`), because
   inja's trimming also eats blanks in the middle of a line.
