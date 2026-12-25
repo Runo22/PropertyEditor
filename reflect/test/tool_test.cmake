@@ -137,6 +137,50 @@ file(WRITE ${WORK}/self.inja "{% include \"self.inja\" %}\n")
 run("self" FAIL T.h --template self.inja o.txt -- ${ARGS})
 says("a template including itself" "includes itself")
 
+# ── what a derived class hides ──
+file(WRITE ${WORK}/Hides.h [=[
+#pragma once
+#include <reflect/Reflect.h>
+struct REFLECT() B
+{
+    PROP(min = 0) int hp = 1;
+    PROP() int kept = 1;
+    METHOD() void hit(int);
+    METHOD() void over(int);
+    METHOD() virtual void tick();
+};
+struct REFLECT() D : B
+{
+    int hp = 2;
+    void hit(double);
+    void over(double);
+    using B::over;
+    void tick() override;
+};
+]=])
+file(WRITE ${WORK}/members.inja [=[
+{% for r in records %}
+{{ r.name }}:{% for f in r.fields %} {{ f.name }}{% endfor %}{% for m in r.methods %} {{ m.name }}(){% endfor %}
+
+{% endfor %}
+]=])
+run("hides" OK Hides.h --template members.inja hides.txt -o hides.cpp -- ${ARGS})
+same("a member the derived class hides is not registered as its own" ${WORK}/hides.txt [=[
+B: hp kept hit() over() tick()
+
+D: kept over() tick()
+
+]=])
+says("and that is said" "'hp' is hidden" "method 'hit' is hidden")
+
+# ── names that are not ASCII ──
+file(WRITE "${WORK}/ışık/Çizgi.h" "#pragma once\n#include <reflect/Reflect.h>\nstruct REFLECT(all) Line { int a = 0; };\n")
+run("not ASCII" OK "ışık/Çizgi.h" -o "ışık/üretilen.cpp" --template members.inja "ışık/liste.txt" -- ${ARGS})
+same("folders and files with names that are not ASCII" "${WORK}/ışık/liste.txt" "Line: a\n\n")
+if(NOT EXISTS "${WORK}/ışık/üretilen.cpp")
+    message(FATAL_ERROR "ışık/üretilen.cpp was not written")
+endif()
+
 # ── headers with nothing to reflect ──
 file(WRITE ${WORK}/None.h "#pragma once\n#include <does/not/exist.h>\n")
 run("unmarked" OK None.h -o none.cpp --template blanks.inja none.txt -- ${ARGS})

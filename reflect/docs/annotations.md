@@ -73,6 +73,13 @@ which are the property editor's:
 
 A `PROP` on a private or protected field needs `REFLECT_FRIEND` in the class.
 
+- A `const` field is read-only.
+- The members of a nameless `struct { ... };` or `union { ... };` are the class's own. Of
+  the direct members of a union, `all` takes none; put `PROP` on the ones you want.
+- A type that can't be copied (`std::unique_ptr`, `std::mutex`, a vector of them) can't
+  be held by RTTR: `all` skips it, `PROP` is an error. A move-only type of your own needs
+  `NOPROP`.
+
 ## Getters and setters
 
 ```cpp
@@ -172,5 +179,6 @@ reload.
 
 ## Limits
 
-Bit-fields (there is no pointer to them) · virtual bases · class-template bases of a
-template alias · default arguments of methods · function templates.
+Bit-fields and reference members (there is no pointer to them) · static members · virtual
+bases · class-template bases of a template alias · default arguments of methods ·
+function templates.

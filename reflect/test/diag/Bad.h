@@ -38,3 +38,6 @@ template <class T> REFLECT() void freeTemplate(T);
 enum class REFLECT() Labels { A PROP(lable = "x") };
 struct REFLECT() Listed { using base_class_list = void; };
 struct REFLECT() Forgot : Listed { PROP() int a = 0; };
+struct REFLECT() Members { PROP() int& ref; PROP() static int shared; };
+namespace std { class mutex {}; }
+struct REFLECT() Holds { PROP() std::mutex lock; };

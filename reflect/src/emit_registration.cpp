@@ -148,8 +148,13 @@ namespace reflectgen
         void emitProperty(std::ostringstream& o, const Field& f)
         {
             const std::string name = nameOr(f.attrs, f.name);
+            if (!f.copyable)
+            {
+                o << "            // skipped " << f.name << ": RTTR cannot hold '" << f.typeSpelling << "', which cannot be copied\n";
+                return;
+            }
             if (f.getterExpr.empty())
-                o << "            ::reflect::property(rg_class, " << name << ", " << f.memberExpr;
+                o << "            ::reflect::property" << (f.isConst ? "_readonly" : "") << "(rg_class, " << name << ", " << f.memberExpr;
             else if (f.setterExpr.empty())
                 o << "            ::reflect::property_readonly(rg_class, " << name << ", " << f.getterExpr;
             else
@@ -232,6 +237,8 @@ namespace reflectgen
             const std::string add = "::reflect::flecs_member(rg_component, " + cppString(f.name) + ", " + f.memberExpr + ");\n";
             if (!f.getterExpr.empty())
                 o << "                // skipped " << f.name << ": an accessor, not a data member\n";
+            else if (f.isConst)
+                o << "                // skipped " << f.name << ": const, and flecs writes what it knows\n";
             else if (!f.flecsMeta)
                 o << "                // skipped " << f.name << ": flecs has no description for '" << f.typeSpelling << "'\n";
             else if (f.stdUse == "shared")

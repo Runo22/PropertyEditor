@@ -6,6 +6,7 @@
 #include "game/UsesRttr.h"
 #include "game/Features.h"
 #include "game/QtThings.h"
+#include "game/Edges.h"
 
 #ifdef _WIN32
 #define PLUGIN_API extern "C" __declspec(dllexport)

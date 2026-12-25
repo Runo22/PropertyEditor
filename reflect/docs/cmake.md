@@ -38,6 +38,9 @@ reflect_generate(my_plugin DIRS include src ../shared_types RULES settings)
 
 `reflect_set_defaults(...)` takes the same options and applies them to every target.
 
+Relative paths count from the target's folder in `reflect_generate`, and from where
+they are called in `reflect_set_defaults` and `reflect_add_rule`.
+
 The target's `PRECOMPILE_HEADERS` are used as they are: a header that is only
 complete behind them still parses.
 

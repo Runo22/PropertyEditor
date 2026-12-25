@@ -23,7 +23,10 @@ foreach(expected
         "noregister contradicts component"
         "REFLECT on the function template 'freeTemplate'"
         "unknown PROP key 'lable' on enumerator 'A'; did you mean 'label'?"
-        "add REFLECT_BASES(Listed)")
+        "add REFLECT_BASES(Listed)"
+        "reference member 'ref' cannot be reflected"
+        "PROP on the static member 'shared'"
+        "field 'lock': RTTR cannot hold a 'std::mutex'")
     string(FIND "${out}" "${expected}" pos)
     if(pos EQUAL -1)
         message(FATAL_ERROR "missing diagnostic: ${expected}\n--- reflectgen said:\n${out}")

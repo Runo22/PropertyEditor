@@ -64,7 +64,7 @@ namespace reflectgen
                     { "doc", f.doc },
                     { "attrs", attrsJson(f.attrs) },
                     { "accessor", accessor },
-                    { "writable", !accessor || !f.setter.empty() } };
+                    { "writable", accessor ? !f.setter.empty() : !f.isConst } };
             if (accessor)
             {
                 j["getter"] = f.getter;
@@ -119,8 +119,10 @@ namespace reflectgen
             putNames(j, e.scope);
             putLoc(j, e.loc);
             for (const Enumerator& v : e.values)
-                j["values"].push_back(
-                    { { "name", v.name }, { "value", v.value }, { "doc", v.doc }, { "attrs", attrsJson(v.attrs) } });
+                j["values"].push_back({ { "name", v.name },
+                                        { "value", e.isUnsigned ? Json(static_cast<unsigned long long>(v.value)) : Json(v.value) },
+                                        { "doc", v.doc },
+                                        { "attrs", attrsJson(v.attrs) } });
             return j;
         }
 

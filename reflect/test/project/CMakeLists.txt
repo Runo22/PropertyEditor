@@ -19,11 +19,27 @@ reflect_add_rule(inventory TEMPLATE codegen/inventory.inja OUTPUT inventory.cpp 
 # ... and a script over the JSON model.
 reflect_add_rule(report COMMAND ${CMAKE_COMMAND} -P codegen/report.cmake OUTPUT report.txt)
 
-reflect_set_defaults(EXCLUDE "/ignored_[^/]*$")
+# A header every source sees first, and one that another target writes before anything parses.
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/generated/units.h
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/codegen/units.h.in ${CMAKE_BINARY_DIR}/generated/units.h
+    DEPENDS codegen/units.h.in VERBATIM)
+add_custom_target(units DEPENDS ${CMAKE_BINARY_DIR}/generated/units.h)
+include_directories(${CMAKE_BINARY_DIR}/generated)
+
+reflect_set_defaults(EXCLUDE "/ignored_[^/]*$" PREINCLUDE shared/prelude.h DEPENDS units)
 
 add_subdirectory(plugins/alpha)
 add_subdirectory(plugins/beta)
 add_subdirectory(app)
+
+foreach(_t alpha beta nested app)
+    if(MSVC)
+        target_compile_options(${_t} PRIVATE /FI${CMAKE_CURRENT_SOURCE_DIR}/shared/prelude.h)
+    else()
+        target_compile_options(${_t} PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shared/prelude.h)
+    endif()
+    add_dependencies(${_t} units)
+endforeach()
 
 if(CASE STREQUAL "two_owners") # the same folder claimed twice
     add_library(twin MODULE plugins/beta/beta.cpp)

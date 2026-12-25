@@ -109,7 +109,7 @@ int main(int argc, char** argv)
         std::printf("── round %d (%s)\n", round, v2 ? "v2" : "v1");
         Plugin p;
         check("plugin loads", p.open(builds[round - 1]));
-        check("22 reflected types linked in the plugin's own list", p.count() == 22);
+        check("25 reflected types linked in the plugin's own list", p.count() == 25);
         p.load(&world);
         if (!snapshot.empty())
         {
@@ -255,6 +255,22 @@ int main(int argc, char** argv)
             check("Sparse component: value kept across reloads",
                   getProp(world, jet, "game::Engine", "game::Engine", "thrust").to_double() == 88.0
                       && getProp(world, jet, "game::Engine", "game::Engine", "serial").to_int() == 9);
+        }
+        {
+            // Edges.h
+            const rttr::type packed = rttr::type::get_by_name("game::Packed");
+            check("nameless union: the struct's members, not the other view of them",
+                  packed.get_property("x").is_valid() && packed.get_property("z").is_valid() && !packed.get_property("v").is_valid());
+            check("members that cannot be copied are left out, static ones too",
+                  !packed.get_property("owned").is_valid() && !packed.get_property("many").is_valid()
+                      && !packed.get_property("instances").is_valid());
+            const flecs::entity box = world.entity("Box"), pc = world.lookup("game::Packed");
+            box.add(pc);
+            check("nameless union: values", getProp(world, box, "game::Packed", "game::Packed", "y").to_float() == 2.f);
+            box.remove(pc);
+            const rttr::type versioned = rttr::type::get_by_name("game::Versioned");
+            check("a const member is read-only", versioned.get_property("version").is_readonly()
+                                                     && !versioned.get_property("value").is_readonly());
         }
         {
             // QtThings.h

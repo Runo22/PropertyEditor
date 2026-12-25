@@ -210,6 +210,37 @@ namespace reflectgen
             }
         }
 
+        // Can the type not be copied, as far as the standard library's types tell?
+        bool isMoveOnly(CXType t)
+        {
+            static const std::set<std::string_view> moveOnly = {
+                "unique_ptr", "mutex", "recursive_mutex", "shared_mutex", "timed_mutex", "recursive_timed_mutex",
+                "shared_timed_mutex", "atomic", "atomic_flag", "thread", "jthread", "condition_variable",
+                "condition_variable_any", "future", "promise", "packaged_task", "unique_lock", "lock_guard",
+                "basic_fstream", "basic_ifstream", "basic_ofstream",
+            };
+            static const std::set<std::string_view> wrappers = {
+                "vector", "list", "deque", "array", "optional", "pair", "tuple", "variant", "map", "unordered_map", "set",
+                "unordered_set",
+            };
+            const CXType c = clang_getCanonicalType(t);
+            if (c.kind == CXType_ConstantArray)
+                return isMoveOnly(clang_getArrayElementType(c));
+            std::string s = stdName(c);
+            s = s.substr(0, s.find('<'));
+            if (moveOnly.count(s))
+                return true;
+            if (!wrappers.count(s))
+                return false;
+            for (int i = 0, n = clang_Type_getNumTemplateArguments(c); i < n; ++i)
+            {
+                const CXType a = clang_Type_getTemplateArgumentAsType(c, static_cast<unsigned>(i));
+                if (a.kind != CXType_Invalid && isMoveOnly(a))
+                    return true;
+            }
+            return false;
+        }
+
         // The coarse kind a template branches on (Field::kind), and the element type
         // of a container.
         std::string kindOf(CXType t, std::string* element)
@@ -429,6 +460,7 @@ namespace reflectgen
             f.typeSpelling = qualifiedSpelling(t);
             f.canonicalType = canonicalSpelling(t);
             f.kind = kindOf(t, &f.element);
+            f.copyable = !isMoveOnly(t);
             const CXType canon = clang_getCanonicalType(t);
             f.flagsEnum = isReflectedFlagsEnum(canon);
             f.flecsMeta = flecsCanDescribe(t);
@@ -606,6 +638,14 @@ namespace reflectgen
             bool hasBases = false;
         };
 
+        // `struct { ... };` / `union { ... };` inside a class: its members are the class's.
+        bool isNameless(CXCursor c)
+        {
+            const CXCursorKind k = clang_getCursorKind(c);
+            return (k == CXCursor_StructDecl || k == CXCursor_UnionDecl || k == CXCursor_ClassDecl)
+                   && clang_Cursor_isAnonymousRecordDecl(c);
+        }
+
         // The class whose members are being collected.
         struct Level
         {
@@ -613,6 +653,7 @@ namespace reflectgen
             bool all = false;
             bool isPattern = false; // a class template's pattern: its types are dependent
             std::vector<CX_CXXAccessSpecifier> edges; // from Final down to here; empty = Final
+            std::vector<CXCursor> nearer; // the classes between Final (first) and this one
             std::string from;       // the class's name; empty = Final
             bool rttrInherited = false;
             bool isFinal() const { return edges.empty(); }
@@ -622,7 +663,12 @@ namespace reflectgen
         // member was asked for. False: leave it out.
         bool reachable(const Collect& k, const Level& lv, CXCursor c, const std::string& what, bool asked)
         {
-            switch (reachOf(clang_getCXXAccessSpecifier(c), lv.edges))
+            CX_CXXAccessSpecifier access = clang_getCXXAccessSpecifier(c);
+            // `struct { float x, y; };`: x is as accessible as the nameless struct around it
+            for (CXCursor p = clang_getCursorSemanticParent(c); isNameless(p); p = clang_getCursorSemanticParent(p))
+                if (clang_getCXXAccessSpecifier(p) != CX_CXXPublic)
+                    access = clang_getCXXAccessSpecifier(p);
+            switch (reachOf(access, lv.edges))
             {
             case Reach::Public:
                 return true;
@@ -678,6 +724,12 @@ namespace reflectgen
             return s;
         }
 
+        // "name(int, double) const"
+        std::string signatureOf(CXCursor m)
+        {
+            return take(clang_getCursorSpelling(m)) + "(" + paramList(m) + ")" + (clang_CXXMethod_isConst(m) ? " const" : "");
+        }
+
         // "static_cast<R (::T::*)(A) const>(&::T::name)": the exact signature picks the
         // overload, turns a base class's member into one of T's, and drops noexcept.
         // In a class template the types are dependent, so only the plain address works.
@@ -709,6 +761,39 @@ namespace reflectgen
                 out.push_back(std::move(p));
             }
             return out;
+        }
+
+        // Does a class nearer to Final declare something else called `name`? Then
+        // &Final::name is that, not the base's member. For a method, one with the same
+        // parameters is an override and fine, and so is `using Base::name;`.
+        bool isHidden(const Level& lv, const std::string& name, const std::string* signature)
+        {
+            struct Ctx
+            {
+                const std::string* name;
+                const std::string* signature;
+                bool other = false, same = false;
+            } ctx{ &name, signature };
+            for (const CXCursor& cls : lv.nearer)
+                clang_visitChildren(
+                    cls,
+                    [](CXCursor c, CXCursor, CXClientData d) {
+                        auto* x = static_cast<Ctx*>(d);
+                        if (isNameless(c))
+                            return CXChildVisit_Recurse;
+                        const CXCursorKind k = clang_getCursorKind(c);
+                        if (k != CXCursor_FieldDecl && k != CXCursor_VarDecl && k != CXCursor_CXXMethod
+                            && k != CXCursor_FunctionTemplate && k != CXCursor_UsingDeclaration)
+                            return CXChildVisit_Continue;
+                        if (take(clang_getCursorSpelling(c)) != *x->name)
+                            return CXChildVisit_Continue;
+                        x->other = true;
+                        x->same |= k == CXCursor_UsingDeclaration
+                                   || (x->signature && k == CXCursor_CXXMethod && signatureOf(c) == *x->signature);
+                        return CXChildVisit_Continue;
+                    },
+                    &ctx);
+            return ctx.other && !ctx.same;
         }
 
         // "getSpeed" / "get_speed" → "speed"; anything else stays as it is.
@@ -762,6 +847,12 @@ namespace reflectgen
                     error(f.loc, "property '" + f.name + "' is registered twice in " + k.finalName);
                 return; // a derived class's own property hides the base's
             }
+            const std::string sig = signatureOf(m);
+            if (isHidden(lv, f.getter, &sig))
+            {
+                warning(f.loc, "getter '" + f.getter + "' is hidden by another member of that name in " + k.finalName);
+                return;
+            }
             if (lv.isPattern && methodsNamed(lv.cls, f.getter).size() != 1)
             {
                 error(f.loc, "overloaded getter '" + f.getter + "' in a class template: give it a unique name");
@@ -811,22 +902,36 @@ namespace reflectgen
             const auto prop = annotation(c, "prop:");
             const bool no = annotation(c, "noprop:").has_value();
             const std::string what = "field '" + f.name + "'";
+            if (f.name.empty())
+                return; // a nameless struct or union: its members come on their own
             if (prop && no)
             {
                 error(f.loc, what + " has both PROP and NOPROP");
                 return;
             }
-            if (!(lv.all ? !no : prop.has_value()))
+            // Of a nameless union only what is asked for: its members are one and the same.
+            const bool inUnion = clang_getCursorKind(clang_getCursorSemanticParent(c)) == CXCursor_UnionDecl;
+            if (!(lv.all && !inUnion ? !no : prop.has_value()))
                 return;
             if (!reachable(k, lv, c, what, prop.has_value()))
                 return;
+            const auto conc = k.concrete.find(f.name);
+            // In a template alias the pattern's field is dependent; the instantiated
+            // one has the real type.
+            const CXType type = clang_getCursorType(conc != k.concrete.end() ? conc->second : c);
+            if (type.kind == CXType_LValueReference || type.kind == CXType_RValueReference)
+            {
+                if (prop)
+                    error(f.loc, "reference member '" + f.name + "' cannot be reflected (no pointer-to-member)");
+                return;
+            }
             if (clang_Cursor_isBitField(c))
             {
                 if (prop)
                     error(f.loc, "bit-field '" + f.name + "' cannot be reflected (no pointer-to-member)");
                 return;
             }
-            if (k.taken.count(f.name))
+            if (k.taken.count(f.name) || isHidden(lv, f.name, nullptr))
             {
                 if (!lv.isFinal() && prop)
                     warning(f.loc, "'" + f.name + "' is hidden by a member of the same name in " + k.finalName);
@@ -841,10 +946,13 @@ namespace reflectgen
             f.from = lv.from;
             f.rttrInherited = lv.rttrInherited;
             f.access = accessName(clang_getCXXAccessSpecifier(c));
-            // In a template alias the pattern's field is dependent; the instantiated
-            // one has the real type.
-            const auto conc = k.concrete.find(f.name);
-            describeType(clang_getCursorType(conc != k.concrete.end() ? conc->second : c), f);
+            describeType(type, f);
+            CXType element = clang_getCanonicalType(type);
+            while (element.kind == CXType_ConstantArray)
+                element = clang_getCanonicalType(clang_getArrayElementType(element));
+            f.isConst = clang_isConstQualifiedType(element);
+            if (!f.copyable && prop && k.r->registered && k.st->options.forRttr)
+                error(f.loc, what + ": RTTR cannot hold a '" + f.typeSpelling + "', which cannot be copied");
             const std::string direct = "&" + k.T + "::" + f.name;
             f.memberExpr = lv.isFinal() ? direct : "::reflect::as_member<" + k.T + ">(" + direct + ")";
             if (lv.isFinal())
@@ -871,9 +979,14 @@ namespace reflectgen
                 error(m.loc, "overloaded " + what + " in a class template: give it a unique name");
                 return;
             }
-            const std::string sig = m.name + "(" + paramList(c) + ")" + (clang_CXXMethod_isConst(c) ? " const" : "");
+            const std::string sig = signatureOf(c);
             if (!k.takenMethods.insert(sig).second)
-                return; // overridden or hidden by the derived class
+                return; // the derived class has it already
+            if (isHidden(lv, m.name, &sig))
+            {
+                warning(m.loc, what + " is hidden by another member of that name in " + k.finalName);
+                return;
+            }
             m.attrs = parseOpts(annot);
             m.doc = docOf(c);
             m.from = lv.from;
@@ -973,6 +1086,8 @@ namespace reflectgen
                     else if (o.key == "explicit" || (o.key == "fields" && o.value == "explicit"))
                         next.all = false;
                 }
+                next.nearer = lv.nearer;
+                next.nearer.push_back(lv.cls);
                 next.edges = lv.edges;
                 next.edges.push_back(access);
                 next.from = bname;
@@ -981,57 +1096,67 @@ namespace reflectgen
             }
         }
 
+        struct MemberCtx
+        {
+            Collect* k;
+            const Level* lv;
+            std::vector<CXCursor> bases;
+        };
+
+        CXChildVisitResult visitMember(CXCursor c, CXCursor, CXClientData d)
+        {
+            auto* x = static_cast<MemberCtx*>(d);
+            Collect& k = *x->k;
+            const Level& lv = *x->lv;
+            if (isNameless(c))
+            {
+                clang_visitChildren(c, visitMember, d);
+                return CXChildVisit_Continue;
+            }
+            switch (clang_getCursorKind(c))
+            {
+            case CXCursor_CXXBaseSpecifier:
+                x->bases.push_back(c);
+                break;
+            case CXCursor_FieldDecl:
+                if (lv.isFinal())
+                    ++k.ownFields;
+                addField(k, lv, c);
+                break;
+            case CXCursor_VarDecl:
+                if (annotation(c, "prop:"))
+                    error(locOf(c), "PROP on the static member '" + take(clang_getCursorSpelling(c))
+                                        + "': it belongs to no object; a const getter can return it");
+                break;
+            case CXCursor_CXXMethod:
+            case CXCursor_FunctionTemplate:
+            case CXCursor_ConversionFunction:
+            {
+                const auto prop = annotation(c, "prop:"), method = annotation(c, "method:");
+                if (prop && method)
+                    error(locOf(c), "'" + take(clang_getCursorSpelling(c)) + "' has both PROP and METHOD");
+                else if (prop)
+                    addAccessor(k, lv, c, *prop);
+                else if (method)
+                    addMethod(k, lv, c, *method);
+                [[fallthrough]];
+            }
+            case CXCursor_Constructor:
+            case CXCursor_Destructor:
+                if (lv.isFinal())
+                    if (const auto ctor = annotation(c, "ctor:"))
+                        addConstructor(k, lv, c, *ctor);
+                break;
+            default:
+                break;
+            }
+            return CXChildVisit_Continue;
+        }
+
         void collectMembers(Collect& k, const Level& lv)
         {
-            struct Ctx
-            {
-                Collect* k;
-                const Level* lv;
-                std::vector<CXCursor> bases;
-            } ctx{ &k, &lv, {} };
-
-            clang_visitChildren(
-                lv.cls,
-                [](CXCursor c, CXCursor, CXClientData d) {
-                    auto* x = static_cast<Ctx*>(d);
-                    Collect& k = *x->k;
-                    const Level& lv = *x->lv;
-                    switch (clang_getCursorKind(c))
-                    {
-                    case CXCursor_CXXBaseSpecifier:
-                        x->bases.push_back(c);
-                        break;
-                    case CXCursor_FieldDecl:
-                        if (lv.isFinal())
-                            ++k.ownFields;
-                        addField(k, lv, c);
-                        break;
-                    case CXCursor_CXXMethod:
-                    case CXCursor_FunctionTemplate:
-                    case CXCursor_ConversionFunction:
-                    {
-                        const auto prop = annotation(c, "prop:"), method = annotation(c, "method:");
-                        if (prop && method)
-                            error(locOf(c), "'" + take(clang_getCursorSpelling(c)) + "' has both PROP and METHOD");
-                        else if (prop)
-                            addAccessor(k, lv, c, *prop);
-                        else if (method)
-                            addMethod(k, lv, c, *method);
-                        [[fallthrough]];
-                    }
-                    case CXCursor_Constructor:
-                    case CXCursor_Destructor:
-                        if (lv.isFinal())
-                            if (const auto ctor = annotation(c, "ctor:"))
-                                addConstructor(k, lv, c, *ctor);
-                        break;
-                    default:
-                        break;
-                    }
-                    return CXChildVisit_Continue;
-                },
-                &ctx);
-
+            MemberCtx ctx{ &k, &lv, {} };
+            clang_visitChildren(lv.cls, visitMember, &ctx);
             if (!ctx.bases.empty())
                 k.hasBases = true;
             collectBases(k, lv, ctx.bases);
@@ -1152,7 +1277,9 @@ namespace reflectgen
                 return;
             }
             e.doc = docOf(c);
-            e.underlying = canonicalSpelling(clang_getEnumDeclIntegerType(c));
+            const CXType underlying = clang_getEnumDeclIntegerType(c);
+            e.underlying = canonicalSpelling(underlying);
+            e.isUnsigned = isInteger(clang_getCanonicalType(underlying).kind) && e.underlying.rfind("unsigned", 0) == 0;
             e.rttrName = cppString(e.scope.qualified);
             e.flecsName = "nullptr";
             e.attrs = parseOpts(annot);

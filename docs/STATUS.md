@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-16 (`rpe::setLogHandler`, pin list review and big-list perf on branch `logger`; pin list format additions on `master`)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-24 (`reflect/`, the code generator as a module of its own, on branch `claude/upbeat-brahmagupta-1nklj1`)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -8,7 +8,9 @@ session.
 | Branch | State |
 |---|---|
 | `master` | Default and integration branch (`main` no longer exists). Has everything below. |
-| `reflectgen` | `master` + the reflection generator (`tools/reflectgen`). Kept in sync by merging `master` into it. |
+| `claude/upbeat-brahmagupta-1nklj1` | `master` + `reflectgen`, reworked into `reflect/` (below). Not merged yet. Merges into `claude/vigilant-knuth-x82dhh` without conflicts. |
+| `claude/vigilant-knuth-x82dhh` | `master` + a review of the repo, shared RTTR, units / sections / enum labels. Not merged yet; the user builds it on Windows first. |
+| `reflectgen` | The generator before the rework (`tools/reflectgen`). Obsolete once the branch above is merged. |
 | `claude/laughing-fermi-4q2r5l`, `new-features` | Fully contained in `master`. Safe to delete (not deleted yet). |
 
 ## Done
@@ -49,6 +51,46 @@ session.
   - The generated code calls `reflect::flecs_member()` because 4.2 swapped the
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
+
+## Done on branch `claude/upbeat-brahmagupta-1nklj1` (2026-12-24): `reflect/`
+
+The user wants one reflection / code generation tool for the whole project (plugins,
+RTTR, flecs, rpe metadata, later the settings), not a feature of the property editor,
+and to be able to add generators of their own. Agreed plan, steps 1–4 done:
+
+1. **C++23 on MSVC 14.52.** RTTR master stopped compiling there
+   (`type_converter_base` deleted while incomplete). Fixed from outside in
+   `reflect/RttrCompat.h`, no RTTR fork. Clang refuses RTTR's headers from C++20 on, so
+   errors inside included headers are warnings now.
+2. **`reflect/` instead of `tools/reflectgen`.** Source split into parse → model →
+   outputs: registration code, JSON (`--model`), the project's own inja templates
+   (`reflect_add_rule`), which list the keys they read and can raise errors at the
+   source line. Independent of rpe; RTTR, flecs and rpe are each optional.
+3. **CMake.** Linking `reflect::module` is the whole integration: the target's folder
+   is scanned, new headers and first `REFLECT`s are picked up by the build. One owner
+   per header; a header with `REFLECT` that no target owns is an error
+   (`REFLECT_CHECK_OWNERS`). Works with Ninja, Makefiles, Visual Studio.
+4. **RTTR complete:** methods, constructors, free functions, base classes without a
+   vtable (`REFLECT_BASES`), units / category / element label / enumerator labels,
+   `meta.<name>`; flecs traits (`add =`); `QString`, `QColor`, `QVector`, `QList` in
+   flecs meta.
+
+`RPE_WITH_REFLECT=ON` adds it to a build that has PropertyEditor as a subproject.
+Docs: [../reflect/README.md](../reflect/README.md) and `reflect/docs/`.
+
+Worth knowing:
+- Every property is registered by a call that isn't inlined, not by RTTR's chain: 400
+  fields compile in 5 s instead of 33 s (GCC `-O2`).
+- `create` (the default constructor in RTTR) is opt-in: about 0.6 s per type.
+- The new hints use the key values of `rpe::hint`, so rpe shows units, sections and
+  enumerator labels only once `claude/vigilant-knuth-x82dhh` is merged.
+- Vendored: inja 3.5.0, nlohmann/json 3.11.3 (`reflect/third_party`, unmodified).
+- Lines of only `{% %}` tags are dropped by our own code (`dropTagLines`), because
+  inja's trimming also eats blanks in the middle of a line.
+
+Tested: Linux GCC 13, C++17 + RTTR 0.9.6 and C++23 + RTTR master, flecs 4.2.0: 12/12.
+Windows CI (`reflect-windows.yml`, MSVC 14.52, same two combinations, plus the sample
+project with the Visual Studio 2026 generator).
 
 ## Done: pin list redesign (2026-12-10)
 
@@ -222,13 +264,13 @@ The user wants rpe's messages in their own spdlog-based logger. See
 2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
    real app shows "double" too.
 3. Delete the two merged branches (above) if the user confirms.
-4. On `reflectgen`, later (see `tools/reflectgen/NOTES-pinned-properties.md`):
-   - `PROP(pin)` was to feed `setDefaultAutoPins`, which is gone: the pin list
-     file replaces it.
-   - `PROP(label=…)` / min / max → RTTR hint metadata, which the grid and now
-     the watch list already read. Not wanted until reflection provides them.
-   - The Windows/MSVC reflectgen workflow hasn't been re-run since the flecs
-     4.2 change.
+4. `reflect/`, the rest of the plan:
+   - **Settings (step 5):** move the user's own settings generator (`@settings`,
+     "reflect all", skipped fields) to a template. Needs a sample of that format and
+     of what it generates today.
+   - **A repository of its own (step 6),** when it has settled: `git subtree split
+     --prefix=reflect`.
+   - Try it in the real project first: one plugin with `reflect::module`.
 
 ## Working notes
 
@@ -244,8 +286,8 @@ The user wants rpe's messages in their own spdlog-based logger. See
     executables and should all pass.
   - Tests must not write to the user's settings. They point QSettings and
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.
-- **reflectgen tests:**
-  `cmake -S tools/reflectgen/test -B build-rg -G Ninja -DCMAKE_PREFIX_PATH=<rttr install> -DFLECS_ROOT=<flecs> -DRPE_ROOT=$PWD && ninja -C build-rg && ctest --test-dir build-rg`
+- **reflect tests:**
+  `cmake -S reflect/test -B build-reflect -G Ninja -DCMAKE_PREFIX_PATH=<rttr install> -DFLECS_ROOT=<flecs> -DRPE_ROOT=$PWD && ninja -C build-reflect && ctest --test-dir build-reflect -j4`
   - This needs the libclang dev headers (`libclang-18-dev`) and an installed
     RTTR.
 - **Screenshots:** `rpe_pinned_shot <prefix>` writes real renders of the

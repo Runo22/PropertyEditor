@@ -51,6 +51,7 @@ if(NOT REFLECTGEN_EXECUTABLE)
             # utf-8 literals; and a header without REFLECT is answered without ever
             # loading the 100 MB DLL.
             target_compile_options(reflectgen PRIVATE /utf-8 /bigobj)
+            target_sources(reflectgen PRIVATE src/reflectgen.manifest)
             target_link_options(reflectgen PRIVATE /DELAYLOAD:libclang.dll)
             target_link_libraries(reflectgen PRIVATE delayimp)
         endif()

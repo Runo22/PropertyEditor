@@ -30,6 +30,9 @@
 #
 # reflect_set_defaults(<the same options>)          for every target
 #
+# Relative paths: in reflect_generate from the target's own folder, in the others from
+# where they are called.
+#
 # reflect_add_rule(<name>
 #     TEMPLATE file | COMMAND program arg...   a script gets <model.json> <output> appended
 #     OUTPUT suffix-or-name  ".settings.cpp": one file per header; with PER_TARGET a file name
@@ -84,7 +87,16 @@ function(reflect_set_defaults)
     if(RG_DIRS OR RG_HEADERS)
         message(FATAL_ERROR "reflect_set_defaults: DIRS and HEADERS belong to one target: use reflect_generate")
     endif()
-    set_property(GLOBAL PROPERTY REFLECT_DEFAULTS "${ARGN}")
+    # Files are meant relative to here, not to the folder of each target.
+    set(_args)
+    foreach(_a IN LISTS ARGN)
+        set(_file "${CMAKE_CURRENT_SOURCE_DIR}/${_a}")
+        if(NOT IS_ABSOLUTE "${_a}" AND NOT TARGET "${_a}" AND EXISTS "${_file}" AND NOT IS_DIRECTORY "${_file}")
+            set(_a "${_file}")
+        endif()
+        list(APPEND _args "${_a}")
+    endforeach()
+    set_property(GLOBAL PROPERTY REFLECT_DEFAULTS "${_args}")
 endfunction()
 
 function(reflect_add_rule name)
@@ -382,6 +394,14 @@ function(_reflect_process target)
     get_target_property(_bindir ${target} BINARY_DIR)
     set(_outdir ${_bindir}/reflect_gen/${target})
 
+    set(_depends)
+    foreach(_d IN LISTS RG_DEPENDS)
+        if(NOT TARGET ${_d})
+            get_filename_component(_d "${_d}" ABSOLUTE BASE_DIR "${_srcdir}")
+        endif()
+        list(APPEND _depends "${_d}")
+    endforeach()
+
     # The tool, and what applies to every header of the target.
     if(TARGET reflectgen)
         set(_tool $<TARGET_FILE:reflectgen>)
@@ -442,7 +462,7 @@ function(_reflect_process target)
         add_custom_command(
             OUTPUT ${_pch}
             COMMAND ${_tool} --emit-pch ${_pch} --depfile ${_pch}.d -- @${_rsp}
-            DEPENDS ${_tool_dep} ${_rsp} ${RG_DEPENDS}
+            DEPENDS ${_tool_dep} ${_rsp} ${_depends}
             DEPFILE ${_pch}.d
             COMMENT "reflect: precompiling ${target}'s forced includes"
             VERBATIM)
@@ -500,7 +520,7 @@ function(_reflect_process target)
             BYPRODUCTS ${_products}
             COMMAND ${_tool} ${_abs} ${_outputs} --stamp ${_base}.stamp --depfile ${_base}.d ${_common} ${_pch_args}
                     -- @${_rsp}
-            DEPENDS ${_abs} ${_tool_dep} ${_rsp} ${_pch_dep} ${_rule_deps} ${RG_DEPENDS}
+            DEPENDS ${_abs} ${_tool_dep} ${_rsp} ${_pch_dep} ${_rule_deps} ${_depends}
             DEPFILE ${_base}.d
             COMMENT "reflect ${target}: ${_rel}"
             VERBATIM)

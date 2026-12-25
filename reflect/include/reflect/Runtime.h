@@ -133,6 +133,16 @@ namespace reflect
 
     namespace detail
     {
+        template <class>
+        struct MemberClass;
+        template <class C, class M>
+        struct MemberClass<M C::*>
+        {
+            using type = C;
+        };
+        template <class Member>
+        using memberClass = typename MemberClass<Member>::type;
+
         inline TypeEntry*& head()
         {
             static TypeEntry* h = nullptr;
@@ -233,10 +243,26 @@ namespace reflect
         return { get, set };
     }
 
+    namespace detail
+    {
+        // Something readable instead of RTTR's own errors about a deleted function.
+        template <class Member>
+        constexpr bool rttrCanHold()
+        {
+            if constexpr (std::is_member_object_pointer_v<Member>)
+                return std::is_copy_constructible_v<std::remove_all_extents_t<
+                    std::remove_reference_t<decltype(std::declval<memberClass<Member>&>().*std::declval<Member>())>>>;
+            else
+                return true;
+        }
+    } // namespace detail
+
     // (RTTR takes metadata only as rvalues.)
     template <class Class, class Member, class... Meta>
     REFLECT_NOINLINE void property(Class& c, const char* name, Member member, Meta... meta)
     {
+        static_assert(detail::rttrCanHold<Member>(),
+                      "reflect: RTTR cannot hold a member whose type cannot be copied; put NOPROP on it");
         if constexpr (sizeof...(Meta) == 0)
             c.property(name, member);
         else

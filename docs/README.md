@@ -5,7 +5,7 @@
 | I want to… | Read |
 |---|---|
 | build rpe and put a property editor on screen | [getting-started.md](getting-started.md) |
-| make my types (and their fields) show up | [registering-types.md](registering-types.md) |
+| make my types (and their fields) show up | [registering-types.md](registering-types.md), or let [reflect](../reflect/README.md) register them |
 | control how a field is edited — ranges, pickers, labels, read-only | [editor-hints.md](editor-hints.md) |
 | edit a value or an object without any ECS | [standalone-editors.md](standalone-editors.md) |
 | inspect and edit a flecs world | [ecs-browser.md](ecs-browser.md) |
@@ -28,6 +28,7 @@
 | [pinned-properties.md](pinned-properties.md) | The cross-entity watch list: pinning, auto-pins on every entity, views, live values, in-row editing, persistence |
 | [pin-list-plan.md](pin-list-plan.md) | The plan the pin list file redesign followed (implemented) |
 | [../tools/toml2pins/README.md](../tools/toml2pins/README.md) | Converting a TOML filter file to a pin list file (Turkish) |
+| [../reflect/README.md](../reflect/README.md) | `reflect/`, a module of its own: generates the RTTR, flecs and rpe registration (and code of your own) from annotations in your headers |
 | [STATUS.md](STATUS.md) | Development status / handoff: branches, done, open items, how to build and test |
 | [logging.md](logging.md) | `rpe::setLogHandler`: levels (spdlog's numbers), categories, every message rpe logs and when, threads, plugins |
 | [health-checks.md](health-checks.md) | On-demand diagnostics: every check, its severity and fix; `explainResolve`; recipes |
