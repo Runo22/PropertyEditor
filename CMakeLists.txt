@@ -4,7 +4,7 @@ project(rpe LANGUAGES CXX)
 # ── Options ──────────────────────────────────────────────────────────────────
 # reflect/ is a module of its own: it generates the RTTR, flecs and rpe registration
 # of your types from annotations in your headers (reflect/README.md).
-option(RPE_WITH_REFLECT    "Add reflect/, the code generator (needs LLVM's libclang)" OFF)
+option(RPE_WITH_REFLECT    "Add reflect/, the code generator (needs libclang; on Windows it finds or downloads one)" OFF)
 option(RPE_WITH_FLECS      "Build the flecs ECS integration layer" ON)
 option(RPE_BUILD_DEMO      "Build the demo/test application"       ON)
 option(RPE_USE_SYSTEM_DEPS "Resolve rttr/flecs via find_package instead of FetchContent" OFF)

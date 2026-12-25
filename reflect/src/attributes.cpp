@@ -114,6 +114,7 @@ namespace reflectgen
             const char* word;  // in a template's header and --allow-key
             const char* macro; // in messages
             std::set<std::string> keys;
+            std::set<std::string> others = {}; // of the project's templates
         };
 
         std::vector<Place>& places()
@@ -121,7 +122,7 @@ namespace reflectgen
             static std::vector<Place> p = {
                 { On::Type, "type", "REFLECT",
                   { "all", "explicit", "fields", "component", "meta", "nometa", "readonly", "name", "rttr_name", "create",
-                    "noregister", "add", "element_label", "element_value" } },
+                    "noregister", "add", "element_label", "element_value", "editable" } },
                 { On::Enum, "enum", "REFLECT", { "flags", "component", "name", "rttr_name", "noregister" } },
                 { On::Field, "field", "PROP",
                   { "min", "max", "step", "decimals", "label", "tooltip", "readonly", "editor", "slider", "color",
@@ -159,7 +160,7 @@ namespace reflectgen
         for (Place& p : places())
             if (where == p.word)
             {
-                p.keys.insert(key);
+                p.others.insert(key);
                 return true;
             }
         return false;
@@ -169,16 +170,26 @@ namespace reflectgen
     {
         for (const Place& p : places())
         {
-            if (p.on != on || p.keys.count("*"))
+            if (p.on != on)
                 continue;
+            std::set<std::string> seen;
             for (const Opt& o : opts)
             {
-                // meta.<name> = value: RTTR metadata of the user's own
-                if (p.keys.count(o.key) || (o.key.rfind("meta.", 0) == 0 && o.key.size() > 5 && on != On::Enumerator))
+                if (p.keys.count(o.key))
+                {
+                    if (!seen.insert(o.key).second && o.key != "add") // several flecs traits are fine
+                        error(loc, std::string(p.macro) + " key '" + o.key + "' is given twice " + what);
                     continue;
+                }
+                // meta.<name> = value: RTTR metadata of the user's own
+                if (p.others.count(o.key) || p.others.count("*")
+                    || (o.key.rfind("meta.", 0) == 0 && o.key.size() > 5 && on != On::Enumerator))
+                    continue;
+                std::set<std::string> known = p.keys;
+                known.insert(p.others.begin(), p.others.end());
                 std::string best, all;
                 size_t bestD = 3;
-                for (const std::string& k : p.keys)
+                for (const std::string& k : known)
                 {
                     all += (all.empty() ? "" : ", ") + k;
                     const size_t d = distance(o.key, k);

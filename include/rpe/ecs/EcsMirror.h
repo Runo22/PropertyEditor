@@ -274,7 +274,7 @@ namespace rpe
         std::chrono::steady_clock::time_point _lastPump {};
         PumpStats _stats; // sim-thread writes; see pumpStats()
         flecs::system _system {};
-        flecs::query<> _entityQuery {};    // cached: built once at attach, never in pump()
+        flecs::query<> _entityQuery {};    // all entities: built once at attach, never in pump()
         flecs::query<> _componentQuery {}; // cached: all components, for the bridged-id set
         // flecs ids of the components that resolve to a bridged RTTR type. Refreshed
         // during the (throttled) entity scan so the per-entity check is an O(1) hash
@@ -314,8 +314,6 @@ namespace rpe
         QHash<const void*, quint8> _scanVerdict; // table → bit0 bridged, bit1 required
         bool _scanActive = false;
         bool _scanTruncated = false; // this cycle hit the list cap
-        uint64_t _queryReqId = 0;    // required id the entity query is narrowed to
-        bool _queryBuilt = false;    // _entityQuery reflects _queryReqId
         QString _warnedRequired;     // last required name a warning was emitted for
         // Pin component names findComponentEntity couldn't find, with the world state
         // (component count, bridge generation) at the time — see the pins block.

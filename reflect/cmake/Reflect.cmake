@@ -13,7 +13,8 @@
 #
 # reflect_generate(<target>
 #     [DIRS dir...]          folders to scan, with subfolders (default: the target's own folder)
-#     [HEADERS header...]    exactly these headers instead of a scan
+#     [HEADERS header...]    exactly these headers instead of a scan. Patterns are fine, for
+#                            headers that live elsewhere: ../../include/plugins/**/radar*.hpp
 #     [EXCLUDE regex...]     headers to leave out; matched against the full path
 #     [RULES rule...]        your own generators, see reflect_add_rule
 #     [BACKENDS name...]     what to register with: rttr flecs rpe (default: all), or NONE
@@ -35,7 +36,8 @@
 #
 # reflect_add_rule(<name>
 #     TEMPLATE file | COMMAND program arg...   a script gets <model.json> <output> appended
-#     OUTPUT suffix-or-name  ".settings.cpp": one file per header; with PER_TARGET a file name
+#     OUTPUT suffix-or-name  ".settings.cpp" or "_settings.cpp": one file per header; with
+#                            PER_TARGET a file name
 #     [PER_TARGET]           run once per target, over all its headers (COMMAND always does)
 #     [VARS name=value...]   vars.<name> in the template
 #     [DEPENDS file...]      more files the output depends on
@@ -114,7 +116,7 @@ function(reflect_add_rule name)
     if(R_COMMAND)
         set(R_PER_TARGET TRUE) # a script per header would start hundreds of processes
     endif()
-    if(NOT R_PER_TARGET AND NOT R_OUTPUT MATCHES "^\\.")
+    if(NOT R_PER_TARGET AND NOT R_OUTPUT MATCHES "^[._-]")
         message(FATAL_ERROR "${_where}: OUTPUT of a rule that runs per header is a suffix such as .settings.cpp, not "
                             "'${R_OUTPUT}' (or add PER_TARGET)")
     endif()
@@ -306,9 +308,23 @@ endfunction()
 macro(_reflect_find_headers target out_var)
     get_target_property(_srcdir ${target} SOURCE_DIR)
     set(_headers)
+    set(_expected TRUE)
     if(RG_HEADERS)
         foreach(_h IN LISTS RG_HEADERS)
             get_filename_component(_h "${_h}" ABSOLUTE BASE_DIR "${_srcdir}")
+            if(_h MATCHES "[*?]")
+                # A pattern may match nothing: the same line can serve every plugin.
+                set(_expected FALSE)
+                if(_h MATCHES "/\\*\\*/")
+                    string(REPLACE "/**/" "/" _h "${_h}")
+                    file(GLOB_RECURSE _found CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE "${_h}")
+                else()
+                    file(GLOB _found CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE "${_h}")
+                endif()
+                list(FILTER _found INCLUDE REGEX "\\.(h|hh|hpp|hxx)$")
+                list(APPEND _headers ${_found})
+                continue()
+            endif()
             if(NOT EXISTS "${_h}")
                 get_source_file_property(_generated "${_h}" TARGET_DIRECTORY ${target} GENERATED)
                 if(NOT _generated)
@@ -599,7 +615,7 @@ function(_reflect_process target)
             target_include_directories(${target} PRIVATE ${_outdir})
         endif()
     endforeach()
-    if(_headers)
+    if(_headers OR NOT _expected)
         message(STATUS "reflect: ${target}: ${_count} header(s) ${_how}")
     else()
         message(WARNING "reflect: ${target}: no header found; reflect_generate(${target} DIRS <folder>) says where they are")

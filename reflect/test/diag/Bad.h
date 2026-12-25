@@ -42,3 +42,7 @@ struct REFLECT() Members { PROP() int& ref; PROP() static int shared; };
 namespace std { class mutex {}; }
 struct REFLECT() Holds { PROP() std::mutex lock; };
 class Keeper { struct REFLECT() Inner { PROP() int a = 0; }; };
+struct REFLECT() Twice { PROP(min = 0, min = 1) int a = 0; };
+struct Unmarked { PROP() int a = 0; };
+struct Unmarked2 { METHOD() void f(); };
+struct REFLECT(editable, noregister) Contradiction2 { PROP() int a = 0; };

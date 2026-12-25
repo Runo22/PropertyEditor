@@ -1,6 +1,6 @@
 # Development status / handoff
 
-_Last updated: 2026-12-24 (`reflect/`, the code generator as a module of its own, on branch `claude/upbeat-brahmagupta-1nklj1`)._ Read this first when picking the work up in a new
+_Last updated: 2026-12-25 (`reflect/`: settings, unloading plugins, no LLVM to install; on branch `claude/upbeat-brahmagupta-1nklj1`)._ Read this first when picking the work up in a new
 session.
 
 ## Branches
@@ -52,11 +52,11 @@ session.
     order of `member(name, &T::m)`.
   - reflectgen tests pass on 4.2.0 and 4.1.5.
 
-## Done on branch `claude/upbeat-brahmagupta-1nklj1` (2026-12-24): `reflect/`
+## Done on branch `claude/upbeat-brahmagupta-1nklj1` (2026-12-25): `reflect/`
 
 The user wants one reflection / code generation tool for the whole project (plugins,
 RTTR, flecs, rpe metadata, later the settings), not a feature of the property editor,
-and to be able to add generators of their own. Agreed plan, steps 1–4 done:
+and to be able to add generators of their own. Agreed plan, steps 1–5 done:
 
 1. **C++23 on MSVC 14.52.** RTTR master stopped compiling there
    (`type_converter_base` deleted while incomplete). Fixed from outside in
@@ -76,6 +76,30 @@ and to be able to add generators of their own. Agreed plan, steps 1–4 done:
    `meta.<name>`; flecs traits (`add =`); `QString`, `QColor`, `QVector`, `QList` in
    flecs meta.
 
+5. **Settings** ([reflect/docs/settings.md](../reflect/docs/settings.md)). The user's
+   generated `get_metadata_map<T>()` only served to hand metadata to the settings window;
+   with everything in RTTR it isn't needed. `reflect::metadata(item, "label")`,
+   `reflect::types()`, `REFLECT(editable)`. The user doesn't want their
+   `// @SETTING(...)` comments read: they will use the macros.
+
+Asked for on the way:
+- **Windows needs no LLVM install** ([visual-studio.md](../reflect/docs/visual-studio.md)).
+  Only `libclang.dll` is needed now (the API headers and an import list are in
+  `reflect/third_party/clang-c`): Visual Studio's own, an installed LLVM's, or
+  downloaded from nuget.org with a fixed hash. LLVM 16 to 23 give identical output.
+- **Unloading plugins** ([plugins.md](../reflect/docs/plugins.md)).
+  `unregister_world()` finds what a world holds of a module by address
+  (`reflect/Module.h`): systems, observers, hooks, components that aren't reflected. It
+  refuses (`false`, `[[nodiscard]]`) while others use the types or the world is running.
+  Tried under ASan with 32 cases, flecs with and without asserts.
+- **A bug of rpe found with that:** `EcsMirror` kept a query on the component the entity
+  list is filtered by; deleting that component (a plugin going) aborted the app when flecs
+  has its asserts on. The query lives for one scan now.
+- **RTTR frees shared types with the module that asked first.** `register_std_types()`
+  makes the host their owner; `reflect::own_types<...>()` for others.
+- **flecs** gets `min` + `max` as value range and `units` as a unit.
+- **New errors:** a key given twice, `PROP` in a type without `REFLECT`.
+
 `RPE_WITH_REFLECT=ON` adds it to a build that has PropertyEditor as a subproject.
 Docs: [../reflect/README.md](../reflect/README.md) and `reflect/docs/`.
 
@@ -91,9 +115,11 @@ Worth knowing:
 - In `Reflect.cmake`, `if()` doesn't short-circuit: a regular expression on file
   contents needs an `if()` of its own (it cost 11 s per 20 000 headers).
 
-Tested: Linux GCC 13, C++17 + RTTR 0.9.6 and C++23 + RTTR master, flecs 4.2.0: 13/13.
-Windows CI (`reflect-windows.yml`, MSVC 14.52, same two combinations, plus the sample
-project with the Visual Studio 2026 generator).
+Tested: Linux GCC 13, C++17 + RTTR 0.9.6 (Release and Debug) and C++23 + RTTR master,
+flecs 4.2.0: 13/13; the rpe suite in Debug, with flecs' asserts: 81/81. Windows CI
+(`reflect-windows.yml`): Visual Studio 2022 and 2026, Release and Debug, plus the sample
+project with the Visual Studio generator and every way to get a `libclang.dll`.
+IntelliSense itself can't be tried there.
 
 ## Done: pin list redesign (2026-12-10)
 
@@ -267,13 +293,9 @@ The user wants rpe's messages in their own spdlog-based logger. See
 2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
    real app shows "double" too.
 3. Delete the two merged branches (above) if the user confirms.
-4. `reflect/`, the rest of the plan:
-   - **Settings (step 5):** move the user's own settings generator (`@settings`,
-     "reflect all", skipped fields) to a template. Needs a sample of that format and
-     of what it generates today.
-   - **A repository of its own (step 6),** when it has settled: `git subtree split
-     --prefix=reflect`.
-   - Try it in the real project first: one plugin with `reflect::module`.
+4. `reflect/`: try it in the real project, one plugin with `reflect::module` first, then
+   its settings. When it has settled, a **repository of its own (step 6)**:
+   `git subtree split --prefix=reflect`.
 
 ## Working notes
 
@@ -291,8 +313,9 @@ The user wants rpe's messages in their own spdlog-based logger. See
     `XDG_CONFIG_HOME` at temp directories; see `test/auto_pin_test.cpp`.
 - **reflect tests:**
   `cmake -S reflect/test -B build-reflect -G Ninja -DCMAKE_PREFIX_PATH=<rttr install> -DFLECS_ROOT=<flecs> -DRPE_ROOT=$PWD && ninja -C build-reflect && ctest --test-dir build-reflect -j4`
-  - This needs the libclang dev headers (`libclang-18-dev`) and an installed
-    RTTR.
+  - This needs `libclang-dev` and an installed RTTR. Also run it with
+    `-DCMAKE_BUILD_TYPE=Debug`: flecs only checks things like deleting a component in use
+    without `NDEBUG`.
 - **Screenshots:** `rpe_pinned_shot <prefix>` writes real renders of the
   watch list. Use `QT_SCALE_FACTOR=2` for crisp images.
 - **Known pre-existing sanitizer note:** none left.

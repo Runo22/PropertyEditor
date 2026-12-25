@@ -27,7 +27,11 @@ foreach(expected
         "reference member 'ref' cannot be reflected"
         "PROP on the static member 'shared'"
         "field 'lock': RTTR cannot hold a 'std::mutex'"
-        "'Keeper::Inner' is private in its class")
+        "'Keeper::Inner' is private in its class"
+        "PROP key 'min' is given twice on field 'a'"
+        "PROP has no effect: 'Unmarked' is not reflected; add REFLECT() to it"
+        "METHOD has no effect: 'Unmarked2' is not reflected"
+        "noregister contradicts component / meta / editable")
     string(FIND "${out}" "${expected}" pos)
     if(pos EQUAL -1)
         message(FATAL_ERROR "missing diagnostic: ${expected}\n--- reflectgen said:\n${out}")

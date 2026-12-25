@@ -263,8 +263,6 @@ namespace rpe
         _haveQuery = false;
         _haveSystem = false;
         forgetHandle(_entityQuery);
-        _queryBuilt = false;
-        _queryReqId = 0;
         forgetHandle(_componentQuery);
         _bridgedIds.clear();
         _system = flecs::system(); // an entity id only — never touches the world
@@ -280,10 +278,8 @@ namespace rpe
 
         // Build the entity query here (never inside the readonly system). It matches
         // *all* entities (flecs::Any); pump() filters to those with a bridged
-        // component, and re-narrows it to the required component once that resolves.
+        // component.
         _entityQuery = w.query_builder().with(flecs::Any).build();
-        _queryReqId = 0;
-        _queryBuilt = true;
         // Cached query over all component types, used to (re)build the bridged-id set.
         _componentQuery = w.query_builder().with<flecs::Component>().build();
         _haveQuery = true;
@@ -991,21 +987,6 @@ namespace rpe
                 }
             }
 
-            // Narrow the entity query to the required component: flecs then visits ONLY
-            // entities that have it, instead of every entity in the world. Rebuilt
-            // whenever the RESOLVED id changes — not just the filter text: a required
-            // component registered after the filter was set (plugin load order)
-            // resolves later, and the query must follow it.
-            const uint64_t wantQueryReq = reqShort.isEmpty() ? 0 : _reqId;
-            if (requiredChanged || wantQueryReq != _queryReqId || !_queryBuilt)
-            {
-                flecs::world w = world; // the (non-staged) world in immediate mode
-                _entityQuery = wantQueryReq ? w.query_builder().with(wantQueryReq).build()
-                                            : w.query_builder().with(flecs::Any).build();
-                _queryReqId = wantQueryReq;
-                _queryBuilt = true;
-            }
-
             // Fast id snapshot, TABLE-wise (no labels, no per-entity component
             // walks) — bounded by the table count, so it stays cheap even when the
             // labelling work below is spread over many pumps.
@@ -1016,7 +997,7 @@ namespace rpe
             _scanTruncated = false;
             _scanReqShort = reqShort;
             constexpr size_t kMaxSnapshot = 1000000; // memory bound, far above any browsable set
-            _entityQuery.run([&](flecs::iter& it) {
+            const auto snapshot = [&](flecs::iter& it) {
                 while (it.next())
                 {
                     for (size_t i = 0; i < it.count(); ++i)
@@ -1028,7 +1009,21 @@ namespace rpe
                         _scanIds.push_back(it.entity(i).id());
                     }
                 }
-            });
+            };
+            // With a required component, flecs visits ONLY entities that have it, instead
+            // of every entity in the world. That query lives for this snapshot only: a
+            // plugin deletes its components before it is unloaded, and flecs aborts
+            // (unless built with NDEBUG) when a query still names a deleted component.
+            const uint64_t queryReq = reqShort.isEmpty() ? 0 : _reqId;
+            if (queryReq)
+            {
+                flecs::world w = world; // the (non-staged) world in immediate mode
+                w.query_builder().with(queryReq).build().run(snapshot);
+            }
+            else
+            {
+                _entityQuery.run(snapshot);
+            }
             // When the cap will bite, walk the ids in ID order. The snapshot is taken
             // table by table, so its order follows ARCHETYPES: adding a component to
             // an entity moves it to another table and could push it past the cap —

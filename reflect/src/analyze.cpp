@@ -536,8 +536,11 @@ namespace reflectgen
                     error(loc, std::string(macro) + " key '" + o.key + "' needs a value (" + o.key + " = ...)");
         }
 
-        void validateField(const Field& f)
+        void validateField(Field& f)
         {
+            for (Opt& o : f.attrs)
+                if (o.key == "editor")
+                    o.value = unquote(o.value); // editor = file, editor = "file"
             checkKeys(On::Field, f.attrs, f.loc, "on field '" + f.name + "'");
             needValues(f.attrs, f.loc, "PROP");
             bool slider = false, hasMin = false, hasMax = false;
@@ -1286,6 +1289,8 @@ namespace reflectgen
                     r.readOnly = true;
                 else if (o.key == "noregister")
                     r.registered = false;
+                else if (o.key == "editable")
+                    r.editable = true;
                 else if (o.key == "name")
                     r.flecsName = o.value;
                 else if (o.key == "rttr_name")
@@ -1294,8 +1299,8 @@ namespace reflectgen
             checkPublic(c, r.registered, r.loc, r.scope.qualified);
             if (!r.component && hasOpt(r.attrs, "add"))
                 error(r.loc, "add = is for a flecs component: use REFLECT(component, add = ...)");
-            if (!r.registered && (r.component || r.meta))
-                error(r.loc, "REFLECT: noregister contradicts component / meta");
+            if (!r.registered && (r.component || r.meta || r.editable))
+                error(r.loc, "REFLECT: noregister contradicts component / meta / editable");
             // Components are described to flecs (meta) unless told not to: that is
             // what lets flecs show them, serialise them and keep them across a reload.
             if (noMeta && r.meta)
@@ -1425,6 +1430,32 @@ namespace reflectgen
             st.items.push_back(std::move(it));
         }
 
+        // PROP in a type without REFLECT does nothing: say so.
+        void checkUnmarked(CXCursor c)
+        {
+            clang_visitChildren(
+                c,
+                [](CXCursor m, CXCursor cls, CXClientData) {
+                    if (isNameless(m))
+                        return CXChildVisit_Recurse;
+                    const CXCursorKind k = clang_getCursorKind(m);
+                    if (k != CXCursor_FieldDecl && k != CXCursor_CXXMethod && k != CXCursor_Constructor)
+                        return CXChildVisit_Continue;
+                    const char* macro = annotation(m, "prop:")     ? "PROP"
+                                        : annotation(m, "method:") ? "METHOD"
+                                        : annotation(m, "ctor:")   ? "CTOR"
+                                                                   : nullptr;
+                    if (!macro)
+                        return CXChildVisit_Continue;
+                    while (isNameless(cls))
+                        cls = clang_getCursorSemanticParent(cls);
+                    error(locOf(m), std::string(macro) + " has no effect: '" + take(clang_getCursorSpelling(cls))
+                                        + "' is not reflected; add REFLECT() to it");
+                    return CXChildVisit_Break;
+                },
+                nullptr);
+        }
+
         CXChildVisitResult visitTop(CXCursor c, CXCursor, CXClientData d)
         {
             auto* st = static_cast<State*>(d);
@@ -1438,8 +1469,12 @@ namespace reflectgen
             case CXCursor_StructDecl:
             case CXCursor_ClassDecl:
                 if (clang_isCursorDefinition(c))
+                {
                     if (auto a = annotation(c, "reflect:"))
                         handleRecord(*st, c, *a);
+                    else if (!isNameless(c)) // its members belong to the class around it
+                        checkUnmarked(c);
+                }
                 clang_visitChildren(c, visitTop, d); // nested types
                 return CXChildVisit_Continue;
             case CXCursor_ClassTemplate:

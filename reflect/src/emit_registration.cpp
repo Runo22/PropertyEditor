@@ -128,8 +128,8 @@ namespace reflectgen
         // The function slots of one reflect::TypeEntry ("nullptr" when absent).
         struct EntryFns
         {
-            std::string rttr = "nullptr", bridge = "nullptr", unbridge = "nullptr";
-            std::string flecs = "nullptr", unflecs = "nullptr", ready = "nullptr", id = "nullptr";
+            std::string rttr = "nullptr", type = "nullptr", bridge = "nullptr", unbridge = "nullptr";
+            std::string flecs = "nullptr", ready = "nullptr", id = "nullptr";
         };
 
         // `id` is unique per generated file AND per header (see fileTag), so several
@@ -137,8 +137,8 @@ namespace reflectgen
         void emitEntry(std::ostringstream& o, const std::string& id, const std::string& name, const EntryFns& f)
         {
             o << "namespace\n{\n    ::reflect::TypeEntry s_entry_" << id << "{ " << cppString(name) << ",\n#if REFLECT_WITH_RTTR\n        "
-              << f.rttr << ", " << f.bridge << ", " << f.unbridge << ",\n#endif\n#if REFLECT_WITH_FLECS\n        " << f.flecs
-              << ", " << f.unflecs << ", " << f.ready << ", " << f.id << ",\n#endif\n    };\n    ::reflect::detail::AutoLink s_link_"
+              << f.rttr << ", " << f.type << ", " << f.bridge << ", " << f.unbridge << ",\n#endif\n#if REFLECT_WITH_FLECS\n        " << f.flecs
+              << ", " << f.ready << ", " << f.id << ",\n#endif\n    };\n    ::reflect::detail::AutoLink s_link_"
               << id << "{ s_entry_" << id << " };\n}\n\n";
         }
 
@@ -234,7 +234,13 @@ namespace reflectgen
 
         void emitFlecsMember(std::ostringstream& o, const Record& r, const Field& f)
         {
-            const std::string add = "::reflect::flecs_member(rg_component, " + cppString(f.name) + ", " + f.memberExpr + ");\n";
+            std::string more;
+            const Opt *min = findOpt(f.attrs, "min"), *max = findOpt(f.attrs, "max"), *units = findOpt(f.attrs, "units");
+            if (min && max)
+                more = ", ::reflect::range(" + min->value + ", " + max->value + ")";
+            if (units)
+                more += (more.empty() ? ", {}, " : ", ") + units->value;
+            const std::string add = "::reflect::flecs_member(rg_component, " + cppString(f.name) + ", " + f.memberExpr + more + ");\n";
             if (!f.getterExpr.empty())
                 o << "                // skipped " << f.name << ": an accessor, not a data member\n";
             else if (f.isConst)
@@ -259,7 +265,10 @@ namespace reflectgen
         {
             o << "#if REFLECT_WITH_FLECS\n";
             o << "        static void reg_flecs(::flecs::world& rg_world)\n        {\n";
-            if (hasOpt(r.attrs, "add"))
+            const bool values = std::any_of(r.fields.begin(), r.fields.end(), [](const Field& f) {
+                return hasOpt(f.attrs, "min") || hasOpt(f.attrs, "units");
+            });
+            if (hasOpt(r.attrs, "add") || (r.meta && values))
                 emitUsing(o, r.scope, "            ");
             o << "            auto rg_component = ::reflect::flecs_register<" << T << ">(rg_world, " << r.flecsName << ", "
               << (bridged ? "true" : "false") << ");\n";
@@ -277,8 +286,6 @@ namespace reflectgen
                 o << "            }\n#endif\n";
             }
             o << "            (void)rg_component;\n        }\n";
-            o << "        static void unreg_flecs(::flecs::world& rg_world)\n        {\n";
-            o << "            ::reflect::flecs_unregister<" << T << ">(rg_world);\n        }\n";
             if (!deps.empty())
             {
                 std::vector<std::string> checks;
@@ -294,8 +301,9 @@ namespace reflectgen
         {
             const std::string T = "::" + r.scope.qualified;
             const bool bridged = r.component && !r.isTag;
-            const auto bridge = be.rttr && be.rpe ? bridgeCalls(r, T, bridged) : std::vector<std::string>();
-            const bool unbridge = !bridge.empty() && bridged;
+            const bool inEditor = bridged || r.editable;
+            const auto bridge = be.rttr && be.rpe ? bridgeCalls(r, T, inEditor) : std::vector<std::string>();
+            const bool unbridge = !bridge.empty() && inEditor;
             const bool inFlecs = be.flecs && (r.component || r.meta);
             std::set<std::string> deps;
             if (r.meta)
@@ -322,7 +330,10 @@ namespace reflectgen
             const std::string A = "&::reflect::Access<" + T + ">::";
             EntryFns fns;
             if (be.rttr)
+            {
                 fns.rttr = A + "reg_rttr";
+                fns.type = "&::reflect::type_of<" + T + ">";
+            }
             if (!bridge.empty())
                 fns.bridge = A + "reg_rpe";
             if (unbridge)
@@ -330,7 +341,6 @@ namespace reflectgen
             if (inFlecs)
             {
                 fns.flecs = A + "reg_flecs";
-                fns.unflecs = A + "unreg_flecs";
                 fns.id = "&::reflect::flecs_find<" + T + ">";
                 if (!deps.empty())
                     fns.ready = A + "ready";
@@ -372,22 +382,22 @@ namespace reflectgen
             if (inFlecs)
             {
                 o << "#if REFLECT_WITH_FLECS\n        static void reg_flecs(::flecs::world& rg_world)\n        {\n";
-                o << "            ::reflect::flecs_register<" << T << ">(rg_world, " << e.flecsName << ", false);\n        }\n";
-                o << "        static void unreg_flecs(::flecs::world& rg_world)\n        {\n";
-                o << "            ::reflect::flecs_unregister<" << T << ">(rg_world);\n        }\n#endif\n";
+                o << "            ::reflect::flecs_register<" << T << ">(rg_world, " << e.flecsName << ", false);\n        }\n#endif\n";
             }
             o << "    };\n} // namespace reflect\n\n";
 
             const std::string A = "&::reflect::Access<" + T + ">::";
             EntryFns fns;
             if (be.rttr)
+            {
                 fns.rttr = A + "reg_rttr";
+                fns.type = "&::reflect::type_of<" + T + ">";
+            }
             if (be.rttr && be.rpe && e.flags)
                 fns.bridge = A + "reg_rpe";
             if (inFlecs)
             {
                 fns.flecs = A + "reg_flecs";
-                fns.unflecs = A + "unreg_flecs";
                 fns.id = "&::reflect::flecs_find<" + T + ">";
             }
             emitEntry(o, id, e.scope.qualified, fns);

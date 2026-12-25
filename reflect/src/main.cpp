@@ -400,6 +400,18 @@ namespace
         return p;
     }
 
+    // PROP and the like, but no REFLECT anywhere: parsed all the same, to say that they
+    // do nothing.
+    bool forgotReflect(const std::string& text)
+    {
+        if (text.find("reflect/Reflect.h") == std::string::npos)
+            return false;
+        for (const char* macro : { "PROP(", "METHOD(", "CTOR(" })
+            if (text.find(macro) != std::string::npos)
+                return true;
+        return false;
+    }
+
     int runHeader(const Options& o, const Args& args, bool clMode, const std::string& headerText)
     {
         Module m;
@@ -411,7 +423,7 @@ namespace
         // cannot declare anything. Write empty results without parsing, so running
         // reflectgen on every header of a target costs next to nothing. (No libclang
         // call either: on Windows its DLL is loaded by the first one.)
-        const bool marked = o.marker.empty() || headerText.find(o.marker) != std::string::npos;
+        const bool marked = o.marker.empty() || headerText.find(o.marker) != std::string::npos || forgotReflect(headerText);
         if (marked)
         {
             const Index index;

@@ -44,6 +44,10 @@
 #define REFLECT_METHOD(...) [[clang::annotate("method:" #__VA_ARGS__)]]
 #define REFLECT_CTOR(...) [[clang::annotate("ctor:" #__VA_ARGS__)]]
 #else
+// struct REFLECT(...) T, enum class REFLECT(...) E, REFLECT() void function();
+//   types: component | meta | editable, all | explicit, readonly, create, nometa, noregister,
+//          name =, rttr_name =, add =, element_label =, element_value =, meta.<yours> =
+//   enums: flags, component, name =, rttr_name =, noregister, meta.<yours> =
 #define REFLECT(...)
 #define REFLECT_PROP(...)
 #define REFLECT_NOPROP
@@ -60,9 +64,19 @@
 #define METHOD(...) [[clang::annotate("method:" #__VA_ARGS__)]]
 #define CTOR(...) [[clang::annotate("ctor:" #__VA_ARGS__)]]
 #else
+// PROP(...) type member;   PROP(...) type getX() const;   Enumerator PROP(...) = 1,
+//   min =, max =, step =, decimals =, units =, label =, tooltip =, category =, name =,
+//   readonly, slider, color, file, savefile, dir, text, flags, meta.<yours> =
+//   getters: setter =      enumerators: label =, tooltip =
 #define PROP(...)
+// NOPROP type member;   Enumerator NOPROP
+//   left out of a type with REFLECT(all), or of an enum
 #define NOPROP
+// METHOD(...) type method(...);
+//   name =, label =, tooltip =, meta.<yours> =
 #define METHOD(...)
+// CTOR(...) T(...);
+//   policy = shared | object | raw
 #define CTOR(...)
 #endif
 #endif

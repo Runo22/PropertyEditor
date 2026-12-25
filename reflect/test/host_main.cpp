@@ -5,6 +5,7 @@
 #include <reflect/Runtime.h> // register_std_types: the host owns the shared std types
 #include <reflect/Qt.h>      // register_qt_types: and the shared Qt types
 #include <rpe/core/TypeBridge.h>
+#include "plugin/host_types.h"
 #include <rttr/type>
 #include <flecs.h>
 #include <rpe/core/EditorHints.h>
@@ -33,7 +34,9 @@ struct Plugin
 {
     void* h = nullptr;
     void (*load)(flecs::world*) = nullptr;
-    void (*unload)(flecs::world*) = nullptr;
+    bool (*unload)(flecs::world*, std::vector<std::string>*) = nullptr;
+    int (*seen)() = nullptr;
+    void (*types)(std::vector<rttr::type>*) = nullptr;
     std::size_t (*count)() = nullptr;
     void (*save)(flecs::world*, std::string*, std::vector<std::string>*) = nullptr;
     std::size_t (*restore)(flecs::world*, const std::string*, std::vector<std::string>*) = nullptr;
@@ -42,11 +45,13 @@ struct Plugin
         h = openLib(path);
         if (!h) { std::printf("load: %s\n", libError()); return false; }
         load = reinterpret_cast<void (*)(flecs::world*)>(sym(h, "plugin_load"));
-        unload = reinterpret_cast<void (*)(flecs::world*)>(sym(h, "plugin_unload"));
+        unload = reinterpret_cast<decltype(unload)>(sym(h, "plugin_unload"));
+        seen = reinterpret_cast<decltype(seen)>(sym(h, "plugin_seen"));
+        types = reinterpret_cast<decltype(types)>(sym(h, "plugin_types"));
         count = reinterpret_cast<std::size_t (*)()>(sym(h, "plugin_type_count"));
         save = reinterpret_cast<decltype(save)>(sym(h, "plugin_save"));
         restore = reinterpret_cast<decltype(restore)>(sym(h, "plugin_restore"));
-        return load && unload && count && save && restore;
+        return load && unload && seen && types && count && save && restore;
     }
 };
 
@@ -99,6 +104,7 @@ int main(int argc, char** argv)
     // Something in the host registered std::string first, under its own name:
     // register_std_types must cope, and plugins must still find it.
     world.component<std::string>();
+    world.component<HostThing>();
     reflect::register_std_types(world);
     reflect::register_qt_types(world);
     std::string snapshot; // what the host keeps while a plugin build is unloaded
@@ -109,7 +115,7 @@ int main(int argc, char** argv)
         std::printf("── round %d (%s)\n", round, v2 ? "v2" : "v1");
         Plugin p;
         check("plugin loads", p.open(builds[round - 1]));
-        check("25 reflected types linked in the plugin's own list", p.count() == 25);
+        check("26 reflected types linked in the plugin's own list", p.count() == 26);
         p.load(&world);
         if (!snapshot.empty())
         {
@@ -326,6 +332,28 @@ int main(int argc, char** argv)
             }
         }
 
+        {
+            // Settings.h: what a settings window needs, all of it from RTTR.
+            std::vector<rttr::type> all, settings;
+            p.types(&all);
+            for (const rttr::type& t : all)
+                if (reflect::metadata(t, "group"))
+                    settings.push_back(t);
+            check("reflect::types(): the plugin's settings are found by their metadata",
+                  all.size() == 25 && settings.size() == 1 && settings[0].get_name() == "game::RecorderSettings"
+                      && metaText(reflect::metadata(settings[0], "group")) == "Output/Flight Recorder");
+            const rttr::type s = rttr::type::get_by_name("game::RecorderSettings");
+            const rttr::property address = s.get_property("address"), rate = s.get_property("rate"), player = s.get_property("player");
+            check("reflect::metadata(): one's own and the known keys, by name",
+                  metaText(reflect::metadata(address, "label")) == "Address" && metaText(reflect::metadata(address, "validator")) == "ip"
+                      && reflect::metadata(rate, "min").to_double() == 10 && reflect::metadata(rate, "max").to_double() == 100
+                      && reflect::metadata(rate, "step").to_double() == 5 && metaText(reflect::metadata(rate, "units")) == "Hz"
+                      && metaText(reflect::metadata(player, "editor")) == "file" && !reflect::metadata(player, "min").is_valid()
+                      && !reflect::metadata(player, "nothing").is_valid() && s.get_properties().size() == 3);
+            check("editable: rpe edits an object in place, flecs doesn't know the type",
+                  rpe::TypeBridge::has(s) && !world.lookup("game::RecorderSettings"));
+        }
+
         rttr::type shape = rttr::type::get_by_name("game::Shape");
         check("enum Shape: NOPROP Count skipped", shape.is_enumeration() && shape.get_enumeration().get_names().size() == 2);
 
@@ -405,7 +433,40 @@ int main(int argc, char** argv)
         char* json = ecs_ptr_to_json(world.c_ptr(), lightComp, lamp.get(lightComp));
         std::printf("    flecs json: %s\n", json ? json : "(null)");
         ecs_os_free(json);
+        const auto described = [&](const char* component) {
+            char* info = ecs_type_info_to_json(world.c_ptr(), world.lookup(component));
+            const std::string s = info ? info : "";
+            ecs_os_free(info);
+            return s;
+        };
+        const std::string lightInfo = described("game::Light"), engineInfo = described("game::Engine");
+        check("flecs meta: min and max", lightInfo.find("\"intensity\":[\"float\", {\"range\":[0, 100]}]") != std::string::npos);
+        check("flecs meta: units", engineInfo.find("\"symbol\":\"kN\"") != std::string::npos);
+        if (round == 1)
+            std::printf("    Light: %s\n    Engine: %s\n", lightInfo.c_str(), engineInfo.c_str());
 #endif
+
+        // Values on a prefab and on a disabled entity count, too.
+        const flecs::entity mould = world.prefab("Mould"), off = world.entity("Off").disable();
+        if (round == 1)
+        {
+            mould.add(lightComp);
+            off.add(lightComp);
+            setProp(world, mould, "game::Light", "game::Light", "intensity", 11.f);
+            setProp(world, off, "game::Light", "game::Light", "intensity", 12.f);
+            world.entity("Cast").is_a(mould);
+        }
+        const flecs::entity cast = world.entity("Cast");
+        check("prefabs and disabled entities keep their values across reloads",
+              getProp(world, mould, "game::Light", "game::Light", "intensity").to_float() == 11.f
+                  && getProp(world, off, "game::Light", "game::Light", "intensity").to_float() == 12.f
+                  && getProp(world, cast, "game::Light", "game::Light", "intensity").to_float() == 11.f);
+
+        world.progress();
+        check("the plugin's system and observers run", p.seen() >= 3);
+        const int seen = p.seen();
+        world.entity("Thing").set<HostThing>({});
+        check("a hook of the plugin on a component of the host runs", p.seen() == seen + (round == 1));
 
         {
             std::vector<std::string> notSaved;
@@ -414,12 +475,52 @@ int main(int argc, char** argv)
                 std::printf("    not saved: %s\n", m.c_str());
             check("save_world: every component of the module saved", notSaved.empty());
         }
-        p.unload(&world);
+        std::vector<std::string> notes;
+        if (round == 1)
+        {
+            bool done = true;
+            const flecs::entity inside = world.system().run([&](flecs::iter& it) {
+                flecs::world stage = it.world();
+                done = p.unload(&stage, &notes);
+            });
+            world.progress();
+            inside.destruct();
+            check("unloading from inside a system is refused", !done && notes.size() == 1 && lamp.has(lightComp));
+            notes.clear();
+            const flecs::entity user = world.system("HostSystem").with(lightComp).run([](flecs::iter& it) {
+                while (it.next())
+                    ;
+            });
+            check("unloading while a system of the host uses one of its types is refused, and says which",
+                  !p.unload(&world, &notes) && notes.size() == 1 && notes[0].find("'HostSystem' still uses 'game::Light'") != std::string::npos
+                      && lamp.has(lightComp) && world.lookup("PluginSystem"));
+            user.destruct();
+            notes.clear();
+        }
+        check("unloading", p.unload(&world, &notes));
+        std::string noted;
+        for (const std::string& n : notes)
+            noted += n + "\n";
+        check("components of the plugin that are not reflected go, too, and that is noted",
+              noted.find("'Notebook'") != std::string::npos && noted.find("'Extension'") != std::string::npos
+                  && notes.size() == (round == 1 ? 3 : 2) && !world.lookup("Notebook") && !world.lookup("Extension"));
+        if (round == 1)
+            std::printf("%s", noted.c_str());
+        check("so do its systems and observers", !world.lookup("PluginSystem") && !world.lookup("PluginTask")
+                                                     && !world.lookup("PluginObserver") && !world.lookup("Extension::InExtension"));
+        check("Orc kept, only its name left", std::string(orc.type().str().c_str()) == "(Identifier,Name)");
         check("after unload: flecs component deleted", !world.lookup("game::Light").is_valid() && !world.lookup("ai::Stats").is_valid());
         check("after unload: Lamp kept, only its name left", lamp.is_alive() && std::string(lamp.type().str().c_str()) == "(Identifier,Name)");
         check("after unload: rpe no longer resolves game.Light", !rpe::TypeBridge::resolveByName("game.Light").is_valid());
         check("library unloaded", closeLib(p.h));
         check("after unload: RTTR forgot game::Light", !rttr::type::get_by_name("game::Light").is_valid());
+        check("...but not QVector<double>, which the host owns although only the plugin has members of it",
+              rttr::type::get_by_name("QVector<double>").is_valid());
+        // Anything of the plugin that was left behind would be called now.
+        world.progress();
+        world.entity("Thing").set<HostThing>({ "another text that needs the heap" });
+        world.prefab().destruct();
+        world.entity().is_a(mould).destruct();
         world.progress();
     }
     {

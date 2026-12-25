@@ -12,6 +12,8 @@ add_subdirectory(${REFLECT_DIR} reflect)
 
 # A generator of the project's own, for every header of the targets that ask for it ...
 reflect_add_rule(settings TEMPLATE codegen/settings.inja OUTPUT .settings.cpp VARS "store=Store")
+# ... with a suffix of any kind ...
+reflect_add_rule(fields TEMPLATE codegen/fields.inja OUTPUT _fields.cpp)
 # ... one that writes a header, included as "<path>/<Name>.names.h" ...
 reflect_add_rule(names TEMPLATE codegen/names.inja OUTPUT .names.h)
 # ... one that runs once per target ...
@@ -30,9 +32,10 @@ reflect_set_defaults(EXCLUDE "/ignored_[^/]*$" PREINCLUDE shared/prelude.h DEPEN
 
 add_subdirectory(plugins/alpha)
 add_subdirectory(plugins/beta)
+add_subdirectory(plugins/recorder)
 add_subdirectory(app)
 
-foreach(_t alpha beta nested app)
+foreach(_t alpha beta nested recorder app)
     if(MSVC)
         target_compile_options(${_t} PRIVATE /FI${CMAKE_CURRENT_SOURCE_DIR}/shared/prelude.h)
     else()

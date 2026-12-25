@@ -19,8 +19,8 @@
 //      reflect::register_world(world);     // flecs components   (per world, sim thread)
 //      ...
 //      std::string keep = reflect::save_world(world); // (hot reload) component data
-//      reflect::unregister_world(world);   // remove + delete components (sim thread,
-//                                          //   outside world.progress())
+//      reflect::unregister_world(world);   // takes everything of the module out of the
+//                                          //   world (sim thread, outside progress())
 //      reflect::unregister_types();        // drop rpe bridges (GUI stops inspecting)
 //      FreeLibrary                          // RTTR undoes this module's registrations
 //      ... rebuild, LoadLibrary, register_types(), register_world(world) ...
@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <set>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -82,6 +83,10 @@ static_assert(reflect::hint::Min == rpe::hint::Min && reflect::hint::ReadOnly ==
 #define REFLECT_WITH_FLECS 0
 #endif
 
+#if REFLECT_WITH_FLECS
+#include "reflect/Module.h"
+#endif
+
 #if defined(_MSC_VER)
 #define REFLECT_NOINLINE __declspec(noinline)
 #else
@@ -99,13 +104,13 @@ namespace reflect
     {
         const char* name;
 #if REFLECT_WITH_RTTR
-        void (*rttr)();     // RTTR registration (once per module load), may be null
+        void (*rttr)();       // RTTR registration (once per module load), may be null
+        rttr::type (*type)(); // the type; null for a function
         void (*bridge)();   // rpe bridges, may be null
         void (*unbridge)(); // undo bridge(), may be null
 #endif
 #if REFLECT_WITH_FLECS
-        void (*flecs)(flecs::world&);   // may be null (not a component)
-        void (*unflecs)(flecs::world&); // may be null
+        void (*flecs)(flecs::world&);      // may be null (not a component)
         bool (*flecsReady)(flecs::world&); // null = no dependencies; else true once
                                            //   the meta types it embeds are described
         flecs::entity_t (*flecsId)(flecs::world&); // its component in a world, or 0
@@ -173,20 +178,18 @@ namespace reflect
         }
 
 #if REFLECT_WITH_FLECS
-        // flecs types this module registers beyond its components (vectors of its
-        // own types), as "remove from a world" functions; unregister_world runs
-        // them all for its world. Kept for the module's lifetime and free of
-        // duplicates, so every world the module registered into is cleaned.
-        inline std::vector<void (*)(flecs::world&)>& ownedFlecsTypes()
+        // flecs types this module registers beyond its components (vectors of its own
+        // types), as functions that find them in a world, for unregister_world().
+        inline std::vector<flecs::entity_t (*)(flecs::world&)>& ownedFlecsTypes()
         {
-            static std::vector<void (*)(flecs::world&)> v;
+            static std::vector<flecs::entity_t (*)(flecs::world&)> v;
             return v;
         }
-        inline void ownFlecsType(void (*remove)(flecs::world&))
+        inline void ownFlecsType(flecs::entity_t (*find)(flecs::world&))
         {
             auto& v = ownedFlecsTypes();
-            if (std::find(v.begin(), v.end(), remove) == v.end())
-                v.push_back(remove);
+            if (std::find(v.begin(), v.end(), find) == v.end())
+                v.push_back(find);
         }
 
         // Once per module and type: a member skipped because the host has not
@@ -283,6 +286,47 @@ namespace reflect
             c.property_readonly(name, get);
         else
             c.property_readonly(name, get)(std::move(meta)...);
+    }
+
+    template <class T>
+    rttr::type type_of()
+    {
+        return rttr::type::get<T>();
+    }
+
+    // What an annotation says about a property, method, type or enumeration, by the
+    // name of its key: metadata(property, "label"), metadata(property, "validator").
+    // An invalid variant if it says nothing.
+    template <class Item>
+    rttr::variant metadata(const Item& item, std::string_view key)
+    {
+        if (const hint::Key known = hint::find(key))
+            return item.get_metadata(known);
+        return item.get_metadata(std::string(key));
+    }
+
+    // RTTR, too, gives a type to the first module that asks for it, and frees it when that
+    // module is unloaded, under everybody else's feet. From the host, before any plugin:
+    // own_types<std::map<std::string, float>, std::array<float, 3>>();
+    template <class... T>
+    void own_types()
+    {
+        ((void)rttr::type::get<T>(), ...);
+    }
+
+    // The types this module registers, in RTTR's terms: for a plugin that tells its host
+    // what it brings, such as its settings.
+    inline std::vector<rttr::type> types()
+    {
+        std::vector<rttr::type> out;
+        for (TypeEntry* e = detail::head(); e; e = e->next)
+        {
+            if (e->type)
+            {
+                out.push_back(e->type());
+            }
+        }
+        return out;
     }
 
     // RTTR + rpe bridges for every type of this module. Safe to call again: RTTR is
@@ -392,37 +436,59 @@ namespace reflect
     }
 
 #ifdef FLECS_META
+    // min and max of a member. min == max: none, as in flecs.
+    struct Range
+    {
+        double min = 0, max = 0;
+    };
+    template <class Min, class Max>
+    Range range(const Min& min, const Max& max)
+    {
+        if constexpr (std::is_convertible_v<Min, double> && std::is_convertible_v<Max, double>)
+            return { static_cast<double>(min), static_cast<double>(max) };
+        else
+            return {}; // dates and the like: flecs has ranges of numbers only
+    }
+
+    // The unit with this symbol: one the world has (flecs::units), else a new one.
+    inline flecs::entity_t flecs_unit(flecs::world& w, const std::string& symbol)
+    {
+        for (const flecs::entity_t e : detail::entitiesWith(w.c_ptr(), ecs_id(EcsUnit)))
+        {
+            const auto* unit = static_cast<const EcsUnit*>(ecs_get_id(w.c_ptr(), e, ecs_id(EcsUnit)));
+            if (unit && unit->symbol && symbol == unit->symbol)
+                return e;
+        }
+        ecs_entity_desc_t entity = {};
+        entity.parent = w.entity("reflect::units").id();
+        entity.name = symbol.c_str();
+        entity.sep = ""; // "kg.m/s" is a name, not a path
+        ecs_unit_desc_t unit = {};
+        unit.entity = ecs_entity_init(w.c_ptr(), &entity);
+        unit.symbol = symbol.c_str();
+        return ecs_unit_init(w.c_ptr(), &unit);
+    }
+
     // Describe one data member of T to flecs. flecs 4.2 swapped the pointer-to-
     // member overload (4.1: member(name, &T::m), 4.2: member(&T::m, name)), so this
-    // goes through member(type id, name, count, offset), which both have. The
+    // goes through member(type id, unit, name, count, offset), which both have. The
     // offset is taken on uninitialised storage, not on a null pointer.
     template <class T, class M, class C>
-    void flecs_member(flecs::component<T>& c, const char* name, M C::*ptr)
+    void flecs_member(flecs::component<T>& c, const char* name, M C::*ptr, Range range = {}, const std::string& unit = {})
     {
         static_assert(std::is_base_of<C, T>::value, "a member of T or of one of its bases");
         using Real = typename std::remove_extent<M>::type;
         alignas(T) unsigned char storage[sizeof(T)];
         T* obj = reinterpret_cast<T*>(storage);
         const auto offset = static_cast<size_t>(reinterpret_cast<const unsigned char*>(&(obj->*ptr)) - storage);
-        c.member(flecs::_::type<Real>::id(c.world().c_ptr()), name,
-                 static_cast<int32_t>(std::extent<M>::value), offset);
+        flecs::world w = c.world();
+        const flecs::entity_t type = flecs::_::type<Real>::id(w.c_ptr()), unitId = unit.empty() ? 0 : flecs_unit(w, unit);
+        c.member(type, unitId, name, static_cast<int32_t>(std::extent<M>::value), offset);
+        if constexpr (std::is_arithmetic_v<Real> && !std::is_same_v<Real, bool>)
+            if (range.min < range.max)
+                c.range(range.min, range.max);
     }
 #endif
-
-    // Strip T from every entity and delete the component. Afterwards no flecs data
-    // or hook (ctor/dtor/move — code inside this module) refers to T any more.
-    // World must not be in progress()/deferred when this runs.
-    template <class T>
-    void flecs_unregister(flecs::world& w)
-    {
-        const flecs::entity_t id = flecs_find<T>(w);
-        if (id == 0 || !ecs_is_alive(w.c_ptr(), id))
-        {
-            return; // never registered in this world, or already removed
-        }
-        ecs_remove_all(w.c_ptr(), id);
-        ecs_delete(w.c_ptr(), id);
-    }
 
 #ifdef FLECS_META
 
@@ -564,6 +630,9 @@ namespace reflect
         template <class V>
         void registerSharedVector(flecs::world& w)
         {
+#if REFLECT_WITH_RTTR
+            own_types<V>();
+#endif
             if (findStdType<V>(w))
                 return;
             flecs::component<V> c = w.component<V>();
@@ -573,8 +642,7 @@ namespace reflect
         }
     } // namespace detail
 
-    // Register one more shared std::vector<E> from the host (E: an integer type,
-    // float, double or std::string; register_std_types does all of them).
+    // One of register_std_types() alone (E: an integer type, float, double, std::string).
     template <class E>
     void register_std_vector(flecs::world& w)
     {
@@ -635,7 +703,7 @@ namespace reflect
         if (!flecs_has_type<typename V::value_type>(w))
             return false;
         w.component<V>().opaque(detail::vectorSupport<V>);
-        detail::ownFlecsType(&flecs_unregister<V>);
+        detail::ownFlecsType(&flecs_find<V>);
         return true;
     }
 
@@ -682,30 +750,98 @@ namespace reflect
         }
     }
 
-    // Remove every flecs component of this module from `w` (sim thread, outside
-    // progress()). Also destroy the module's systems/observers yourself before
-    // unloading — their callbacks live in the module too.
-    inline void unregister_world(flecs::world& w)
+    // Takes everything of this module out of the world, so that it can be unloaded:
+    //   * its systems and observers;
+    //   * its reflected types, with every value of them. The entities stay;
+    //   * every other component type that it was the first to use, reflected or not. (A
+    //     type that others use, too, must be registered by the host, before any plugin.);
+    //   * hooks (on_set, ...) that it put on a component of another module.
+    //
+    // True: the world holds nothing of the module any more. False: nothing was changed,
+    // and the module must stay loaded, because
+    //   * the world is running (this was called from a system or an observer) and would
+    //     only remove things later. Call it between two progress();
+    //   * a system, an observer or a query of someone else uses one of the types. Take
+    //     that away first; plugins that build on each other are unloaded in reverse.
+    // `notes` says which, and what was removed besides the first two points; without it,
+    // what matters goes to flecs' log.
+    [[nodiscard]] inline bool unregister_world(flecs::world& world, std::vector<std::string>* notes = nullptr)
     {
-        std::vector<TypeEntry*> order; // reverse: structs go before the types they embed
-        for (TypeEntry* e = detail::head(); e; e = e->next)
+        ecs_world_t* w = world.c_ptr();
+        const auto note = [&](const std::string& text, bool important) {
+            if (notes)
+                notes->push_back(text);
+            else if (important)
+                ecs_warn("reflect: %s", text.c_str());
+        };
+        if (!detail::changesAtOnce(w))
         {
-            if (e->unflecs)
+            note("unregister_world() was called while the world is running; nothing is removed", true);
+            return false;
+        }
+
+        std::vector<flecs::entity_t> types; // in the order they were registered
+        const auto known = [&](flecs::entity_t id) { return std::find(types.begin(), types.end(), id) != types.end(); };
+        const auto add = [&](flecs::entity_t id) {
+            if (id != 0 && ecs_is_alive(w, id) && !known(id))
+                types.push_back(id);
+        };
+        for (const auto find : detail::ownedFlecsTypes())
+            add(find(world));
+        for (TypeEntry* e = detail::head(); e; e = e->next)
+            if (e->flecsId)
+                add(e->flecsId(world));
+        const std::size_t reflected = types.size();
+        std::vector<const ecs_type_hooks_t*> hooksToDrop;
+        const bool look = !detail::holdsFlecs(w);
+        if (look)
+            for (const flecs::entity_t id : detail::entitiesWith(w, ecs_id(EcsComponent)))
+                if (const ecs_type_hooks_t* hooks = ecs_get_hooks_id(w, id))
+                {
+                    if (detail::livesHere(*hooks))
+                        add(id);
+                    else if (!known(id) && detail::pointsHere(*hooks))
+                        hooksToDrop.push_back(hooks);
+                }
+
+        std::vector<flecs::entity_t> runners;
+        bool free = true;
+        for (const detail::Runner& r : detail::runners(w))
+        {
+            const flecs::entity_t used = detail::firstUsed(r.query, types);
+            if (look && r.here)
+                runners.push_back(r.id);
+            else if (used && !known(ecs_get_parent(w, r.id))) // (flecs keeps some of its own below a type)
             {
-                order.push_back(e);
+                free = false;
+                note(std::string(r.kind) + " '" + detail::pathOf(w, r.id) + "' still uses '" + detail::pathOf(w, used)
+                     + "' of the module to be unloaded: destruct() it first; nothing is removed", true);
             }
         }
-        for (auto it = order.rbegin(); it != order.rend(); ++it)
+        if (!free)
+            return false;
+
+        for (const flecs::entity_t id : runners)
+            if (ecs_is_alive(w, id))
+                ecs_delete(w, id);
+        for (const ecs_type_hooks_t* hooks : hooksToDrop)
         {
-            (*it)->unflecs(w);
+            note("a hook of this module on a component of another one is taken off", false);
+            detail::dropHooks(*hooks);
         }
-        // Then the vector types it registered for its own element types (each
-        // removal does nothing in a world that does not have the type).
-        const auto& owned = detail::ownedFlecsTypes();
-        for (auto it = owned.rbegin(); it != owned.rend(); ++it)
+        for (std::size_t i = reflected; i < types.size(); ++i)
+            note("'" + detail::pathOf(w, types[i]) + "' is removed, too: not reflected, but this module was the first "
+                 "to use it", false);
+        for (auto id = types.rbegin(); id != types.rend(); ++id) // structs before the types they embed
         {
-            (*it)(w);
+            if (!ecs_is_alive(w, *id))
+                continue; // it went with the flecs module it is in
+            ecs_remove_all(w, *id);
+            ecs_remove_all(w, ecs_pair(*id, EcsWildcard));
+            ecs_remove_id(w, *id, ecs_pair(EcsOnDelete, EcsWildcard)); // (OnDelete, Panic) is not meant for this
+            ecs_delete(w, *id);
         }
+        return true;
     }
 
 #if defined(FLECS_META) && defined(FLECS_JSON)

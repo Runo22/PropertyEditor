@@ -181,6 +181,25 @@ if(NOT EXISTS "${WORK}/ışık/üretilen.cpp")
     message(FATAL_ERROR "ışık/üretilen.cpp was not written")
 endif()
 
+# ── nameless members, and PROP without REFLECT ──
+file(WRITE ${WORK}/Nameless.h [=[
+#pragma once
+#include <reflect/Reflect.h>
+struct REFLECT() N
+{
+    union
+    {
+        PROP(editor = "color") int whole = 0;
+        struct { PROP() short low, high; };
+    };
+};
+]=])
+run("nameless" OK Nameless.h --template members.inja nameless.txt -o nameless.cpp -- ${ARGS})
+same("PROP inside a nameless union or struct belongs to the class around it" ${WORK}/nameless.txt "N: whole low high\n\n")
+file(WRITE ${WORK}/Forgot.h "#pragma once\n#include <reflect/Reflect.h>\nstruct Forgot { PROP(min = 0) int a = 0; };\n")
+run("forgot" FAIL Forgot.h -o forgot.cpp -- ${ARGS})
+says("PROP in a header that has no REFLECT at all" "PROP has no effect: 'Forgot' is not reflected; add REFLECT() to it")
+
 # ── headers with nothing to reflect ──
 file(WRITE ${WORK}/None.h "#pragma once\n#include <does/not/exist.h>\n")
 run("unmarked" OK None.h -o none.cpp --template blanks.inja none.txt -- ${ARGS})

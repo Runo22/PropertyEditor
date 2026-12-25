@@ -27,7 +27,7 @@ cmake --build build -j
 | `RPE_WITH_FLECS` | `ON` | the flecs integration (ECS browser, mirror, health checks) |
 | `RPE_BUILD_DEMO` | `ON` | the demo app and the tests |
 | `RPE_USE_SYSTEM_DEPS` | `OFF` | resolve RTTR/flecs with `find_package` instead of fetching |
-| `RPE_WITH_REFLECT` | `OFF` | add [reflect](../reflect/README.md), which generates the registration of your types; needs LLVM's libclang |
+| `RPE_WITH_REFLECT` | `OFF` | add [reflect](../reflect/README.md), which generates the registration of your types; needs libclang, which on Windows it finds or downloads itself |
 | `RPE_FLECS_SHARED` | `ON` | build/link flecs as a shared library — keep it ON when a world crosses a DLL boundary |
 
 Two library targets:

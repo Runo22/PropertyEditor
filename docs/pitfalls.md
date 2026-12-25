@@ -111,6 +111,10 @@ smashing detected", fields with impossible values. When in doubt: clean rebuild.
 
 ### Unloading a plugin
 
+(With [reflect](../reflect/docs/plugins.md), `unregister_world` and `unregister_types`
+do all of this for the reflected types, and take the plugin's systems, observers and
+components out of the flecs world as well.)
+
 RTTR frees a module's types when the module unloads, and every value read
 through its properties carries pointers into its code (on Windows even a plain
 `double`: each DLL has its own copy of RTTR's value code). Anything still holding

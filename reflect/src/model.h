@@ -112,6 +112,7 @@ namespace reflectgen
         bool meta = false;
         bool isTag = false;
         bool readOnly = false;  // REFLECT(readonly): the editor shows it but never edits it
+        bool editable = false;  // REFLECT(editable): the editor can edit an object of it in place, like a component
         bool registered = true; // REFLECT(noregister): only templates see it
         bool rttrBases = false; // the class tells RTTR its bases itself (RTTR_ENABLE / REFLECT_BASES)
         std::vector<Base> bases;

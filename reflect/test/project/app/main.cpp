@@ -55,6 +55,9 @@ int main(int argc, char** argv)
 #endif
     check("rule per target sees every header", inv == pipe + "Valve(opening,label)* ", inv);
 
+    const std::string fields = call(RECORDER, "plugin_fields");
+    check("headers by a pattern, from a folder of everybody's", fields == "recorder_settings.hpp: Address(ip) Rate ", fields);
+
     app::ViewerSettings a;
     a.quality = 42;
     a.scale = 2.25;

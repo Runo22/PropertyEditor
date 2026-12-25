@@ -1,0 +1,19 @@
+{# What a settings window would show, as one line of text. #}
+{% for i in includes %}
+#include {{ i }}
+{% endfor %}
+
+{% for r in records %}
+const char* fields(const ::{{ r.qualified }}*)
+{
+    return "{{ filename }}: "
+{% for f in r.fields %}
+           {{ attr(f, "label", quote(f.name)) }}
+{% if has(f, "meta.validator") %}
+           "(" {{ attr(f, "meta.validator") }} ")"
+{% endif %}
+           " "
+{% endfor %}
+        ;
+}
+{% endfor %}

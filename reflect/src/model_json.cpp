@@ -128,7 +128,7 @@ namespace reflectgen
 
         Json emptyModel(const std::string& name, const std::string& target)
         {
-            return { { "schema", kModelSchema },      { "name", name },
+            return { { "schema", kModelSchema },      { "name", name },    { "filename", "" },
                      { "target", target },            { "headers", Json::array() },
                      { "includes", Json::array() },   { "records", Json::array() },
                      { "enums", Json::array() },      { "functions", Json::array() } };
@@ -139,6 +139,7 @@ namespace reflectgen
     {
         const fs::path header(m.header);
         Json j = emptyModel(header.stem().generic_string(), target);
+        j["filename"] = header.filename().generic_string();
         j["headers"].push_back(header.generic_string());
         j["includes"].push_back(m.include);
         for (const Item& it : m.items)

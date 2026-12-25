@@ -4,8 +4,8 @@ Annotate your types; `reflectgen` (a small exe on top of libclang) reads the
 headers during the build and writes code from them:
 
 - **registration** with **RTTR** (properties, methods, constructors, enums,
-  metadata), **flecs** (components, their members, traits) and the **rpe**
-  property editor — each only if the target uses it;
+  metadata), **flecs** (components, their members with range and unit, traits) and the
+  **rpe** property editor — each only if the target uses it;
 - **anything else you describe in a template**: settings load / save, bindings,
   tables, documentation. Your templates bring their own keys and their own rules.
 
@@ -45,13 +45,7 @@ register with.
 
 ## Setting it up
 
-1. **LLVM 16 or newer** on the machines that build: on Windows the
-   [official installer](https://github.com/llvm/llvm-project/releases) (it has the
-   headers, `libclang.lib` and `libclang.dll`), on Debian / Ubuntu `libclang-dev`.
-   It is only used to *read* headers — your code is compiled by your compiler. If it
-   is not found, set `LLVM_ROOT`. Or build `reflectgen` once and give the others the
-   exe with its `libclang.dll`: `-DREFLECTGEN_EXECUTABLE=<path>`.
-2. **Add it to the build**, before the targets that use it:
+1. **Add it to the build**, before the targets that use it:
 
    ```cmake
    set(RPE_WITH_REFLECT ON)                      # with PropertyEditor as a submodule
@@ -59,8 +53,12 @@ register with.
    # or on its own:
    add_subdirectory(external/PropertyEditor/reflect)
    ```
-3. **Link `reflect::module`** to every exe or plugin DLL that owns types.
-4. In the host, once, before loading plugins:
+   `reflectgen` is built along with your project and needs libclang (LLVM 16 or newer)
+   to read headers; your code is still compiled by your compiler. On Windows Visual
+   Studio's own will do, and if there is none, it is downloaded
+   ([details](docs/visual-studio.md)). On Debian / Ubuntu install `libclang-dev`.
+2. **Link `reflect::module`** to every exe or plugin DLL that owns types.
+3. In the host, once, before loading plugins:
 
    ```cpp
    #include <reflect/Runtime.h>                  // link reflect::runtime
@@ -78,6 +76,8 @@ times faster: `reflect_set_defaults(PREINCLUDE <QtWidgets/QtWidgets>)`.
 | know every annotation and what it does | [docs/annotations.md](docs/annotations.md) |
 | choose folders, headers, options; understand an error CMake gave me | [docs/cmake.md](docs/cmake.md) |
 | load, unload and hot-reload plugins safely | [docs/plugins.md](docs/plugins.md) |
+| describe settings and read that back in a settings window | [docs/settings.md](docs/settings.md) |
+| know what Visual Studio needs, and what IntelliSense makes of it | [docs/visual-studio.md](docs/visual-studio.md) |
 | generate my own code; add my own keys and checks | [docs/templates.md](docs/templates.md) |
 | read the reflected types from a script | [docs/model.md](docs/model.md) |
 
@@ -121,9 +121,10 @@ ninja -C build-reflect && ctest --test-dir build-reflect -j4
 
 | Test | Checks |
 |---|---|
-| `plugin_roundtrip` | a real plugin: every feature registered, then unloaded and hot-reloaded twice with its data kept |
+| `plugin_roundtrip` | a real plugin: every feature registered, then unloaded and hot-reloaded twice with its data kept, and nothing of it left in the world |
 | `project_*` | [test/project](test/project), a sample project built the way you would, with rules of its own; headers added, changed and removed; each mistake it can make |
 | `generator_*` | the model of one of each, keys, templates, and every error message |
 
 Third party, included: [inja](https://github.com/pantor/inja) 3.5.0 and
-[nlohmann/json](https://github.com/nlohmann/json) 3.11.3, both MIT.
+[nlohmann/json](https://github.com/nlohmann/json) 3.11.3, both MIT; the headers of
+libclang's C API from [LLVM](https://llvm.org) 18, Apache 2.0 with LLVM exceptions.

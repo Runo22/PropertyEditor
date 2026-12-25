@@ -12,9 +12,12 @@
 //
 //  A key of your own, PROP(meta.network = "tcp"), is registered under its name:
 //      property.get_metadata(std::string("network"))
+//
+//  reflect::metadata(property, "label") in Runtime.h takes either kind by its name.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstdint>
+#include <string_view>
 
 namespace reflect
 {
@@ -46,5 +49,35 @@ namespace reflect
         inline constexpr Key Flags = makeKey("rpe.flags");
         inline constexpr Key ElementLabel = makeKey("rpe.elementLabel"); // of a class
         inline constexpr Key ElementValue = makeKey("rpe.elementValue"); // of a class
+
+        // The key of an annotation by its name: "label" → Label. 0 for one of your own,
+        // which is stored under its name.
+        constexpr Key find(std::string_view name)
+        {
+            struct Known
+            {
+                std::string_view name;
+                Key key;
+            };
+            constexpr Known known[] = {
+                { "min", Min },
+                { "max", Max },
+                { "step", Step },
+                { "decimals", Decimals },
+                { "editor", Editor },
+                { "label", Label },
+                { "tooltip", Tooltip },
+                { "units", Units },
+                { "category", Category },
+                { "readonly", ReadOnly },
+                { "flags", Flags },
+                { "element_label", ElementLabel },
+                { "element_value", ElementValue },
+            };
+            for (const Known& k : known)
+                if (k.name == name)
+                    return k.key;
+            return 0;
+        }
     } // namespace hint
 } // namespace reflect

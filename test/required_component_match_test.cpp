@@ -151,6 +151,24 @@ int main(int argc, char** argv)
         m.channel()->pollEntities(e);
         check("once it is registered, its carriers are listed",
               e.size() == 1 && e.first().label == QStringLiteral("Late"));
+        // Deleted, as a plugin does before it is unloaded (flecs aborts, unless it is
+        // built with NDEBUG, when a query still names a component that is deleted).
+        const flecs::entity_t unique = w.component<Unique>().id();
+        ecs_remove_all(w.c_ptr(), unique);
+        ecs_delete(w.c_ptr(), unique);
+        for (int i = 0; i < 5; ++i)
+            w.progress(0.016f);
+        e.clear();
+        m.channel()->pollEntities(e);
+        check("the required component can be deleted; then nothing is listed", e.isEmpty());
+
+        w.entity("Again").set<Unique>({ 8 }); // the plugin is back
+        for (int i = 0; i < 5; ++i)
+            w.progress(0.016f);
+        e.clear();
+        m.channel()->pollEntities(e);
+        check("and the filter works again once it is back",
+              e.size() == 1 && e.first().label == QStringLiteral("Again"));
         m.detach();
     }
 

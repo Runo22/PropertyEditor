@@ -25,7 +25,7 @@ reflect_generate(my_plugin DIRS include src ../shared_types RULES settings)
 | Option | |
 |---|---|
 | `DIRS dir...` | folders to scan, instead of the target's own |
-| `HEADERS header...` | exactly these headers, no scan |
+| `HEADERS header...` | exactly these headers, no scan. Patterns are fine for headers that live elsewhere: `../../include/plugins/**/radar*.hpp` |
 | `EXCLUDE regex...` | headers to leave out (matched against the full path) |
 | `RULES rule...` | [your own generators](templates.md) |
 | `BACKENDS rttr flecs rpe` | what to register with; `NONE`: only your rules |

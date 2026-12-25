@@ -146,6 +146,9 @@ namespace reflect
         template <class T, class ToText, class FromText>
         void registerSharedText(flecs::world& w, ToText, FromText)
         {
+#if REFLECT_WITH_RTTR
+            own_types<T>();
+#endif
             if (findStdType<T>(w))
                 return;
             flecs::component<T> c = w.component<T>();

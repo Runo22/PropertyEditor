@@ -35,6 +35,7 @@ namespace reflectgen
     // "function", "value"); false if it isn't one. The key "*" allows everything there.
     bool allowKey(std::string_view where, const std::string& key);
 
-    // Reports every key of `opts` that nobody knows ("on field 'x'" is `what`).
+    // Reports every key of `opts` that nobody knows, and one of ours given twice ("on
+    // field 'x'" is `what`).
     void checkKeys(On on, const Opts& opts, const Loc& loc, const std::string& what);
 } // namespace reflectgen

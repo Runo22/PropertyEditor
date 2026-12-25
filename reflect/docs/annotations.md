@@ -16,7 +16,8 @@
 
 Values are C++ expressions, copied into generated code inside the type's namespace,
 so your constants work: `PROP(max = kMaxSpeed)`. An unknown key is an error that
-names the closest known one. The names `PROP`, `NOPROP`, `METHOD` and `CTOR` can be
+names the closest known one, and so is a `PROP` in a type without `REFLECT`, which would
+do nothing. The names `PROP`, `NOPROP`, `METHOD` and `CTOR` can be
 switched off with `REFLECT_NO_SHORT_MACROS`; `REFLECT_PROP(...)` and so on always
 exist.
 
@@ -41,6 +42,7 @@ struct REFLECT(component, all, name = "ai::Stats") Stats { ... };
 | `nometa` | don't describe the members to flecs (then no JSON, and no hot-reload of its values) |
 | `all` / `explicit` | reflect every public field, or only those with `PROP` (the default; `DEFAULT_FIELDS` changes it) |
 | `readonly` | the editor shows the type everywhere and edits it nowhere |
+| `editable` | the editor can edit an object of the type in place, as it does components: [settings](settings.md), for example |
 | `create` | register the default constructor with RTTR, so `type.create()` works — off by default, it costs about 0.6 s of compile time per type |
 | `name = "ns::Name"` | the component's flecs path, if not its C++ name |
 | `rttr_name = "..."` | the RTTR name, if not its C++ name |
@@ -69,7 +71,8 @@ PROP(min = 0, max = 100, step = 0.5, decimals = 2, slider) float intensity = 1;
 
 These become RTTR metadata under the keys of `reflect::hint` (`reflect/Hints.h`),
 which are the property editor's:
-`property.get_metadata(reflect::hint::Min).to_double()`.
+`property.get_metadata(reflect::hint::Min).to_double()`, or by name
+`reflect::metadata(property, "min")`.
 
 A `PROP` on a private or protected field needs `REFLECT_FRIEND` in the class.
 
@@ -160,7 +163,7 @@ that name:
 
 ```cpp
 PROP(meta.network = "udp") double thrust;
-// property.get_metadata(std::string("network"))
+// reflect::metadata(property, "network"), or property.get_metadata(std::string("network"))
 ```
 
 For anything beyond a value to look up at run time, write a
@@ -173,6 +176,9 @@ arrays of those, `std::string`, `std::vector`, and with `reflect/Qt.h` `QString`
 `QColor`, `QVector`, `QList` — vectors of numbers, strings, described structs and
 enums. Other members are left out with a comment in the generated code; RTTR and the
 editor still have them.
+
+A number with both `min` and `max` gets them as its value range, and `units` becomes a
+flecs unit, for tools such as the flecs explorer.
 
 Described members are what flecs shows, writes to JSON, and what survives a plugin
 reload.

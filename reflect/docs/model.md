@@ -7,6 +7,7 @@ renamed or removed together with `schema`; new ones may appear at any time.
 {
   "schema": 1,
   "name": "Engine",                 // the header's name; per target: the target
+  "filename": "Engine.h",           // empty per target
   "target": "engine_plugin",
   "headers":  ["/src/Engine.h"],
   "includes": ["\"/src/Engine.h\""],  // ready for #include
