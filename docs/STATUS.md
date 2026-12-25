@@ -313,9 +313,12 @@ The user wants rpe's messages in their own spdlog-based logger. See
 2. The RTTR type-identity problem on the MSVC 14.44 build (above), if the
    real app shows "double" too.
 3. Delete the two merged branches (above) if the user confirms.
-4. `reflect/`: try it in the real project, one plugin with `reflect::module` first, then
-   its settings. When it has settled, a **repository of its own (step 6)**:
+4. `reflect/`: the user integrates it from scratch, by
+   [integration.md](../reflect/docs/integration.md). When it has settled, a **repository of its own (step 6)**:
    `git subtree split --prefix=reflect`.
+
+5. The property grid shows the rows of a raw matrix (`double m[2][3]`) without their
+   values, however it was registered; `double[3]` and `vector<vector<double>>` are fine.
 
 ## Working notes
 
