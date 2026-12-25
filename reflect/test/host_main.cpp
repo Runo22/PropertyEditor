@@ -91,6 +91,15 @@ static bool setProp(flecs::world& w, flecs::entity e, const char* comp, const ch
     return ok;
 }
 
+// (On MSVC RTTR's name for it is "class QVector<double>".)
+static bool rttrKnows(const char* name)
+{
+    for (const rttr::type& t : rttr::type::get_types())
+        if (t.get_name().to_string().find(name) != std::string::npos)
+            return true;
+    return false;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 3)
@@ -496,6 +505,12 @@ int main(int argc, char** argv)
                       && lamp.has(lightComp) && world.lookup("PluginSystem"));
             user.destruct();
             notes.clear();
+            const flecs::entity holder = world.component("HostHolder").member(lightComp, "light");
+            check("so is unloading while a struct of the host has a member of one",
+                  !p.unload(&world, &notes) && notes.size() == 1 && notes[0].find("'HostHolder' still has a member of 'game::Light'") != std::string::npos
+                      && lamp.has(lightComp));
+            holder.destruct();
+            notes.clear();
         }
         check("unloading", p.unload(&world, &notes));
         std::string noted;
@@ -503,7 +518,7 @@ int main(int argc, char** argv)
             noted += n + "\n";
         check("components of the plugin that are not reflected go, too, and that is noted",
               noted.find("'Notebook'") != std::string::npos && noted.find("'Extension'") != std::string::npos
-                  && notes.size() == (round == 1 ? 3 : 2) && !world.lookup("Notebook") && !world.lookup("Extension"));
+                  && notes.size() == (round == 1 ? 4 : 3) && !world.lookup("Notebook") && !world.lookup("Extension"));
         if (round == 1)
             std::printf("%s", noted.c_str());
         check("so do its systems and observers", !world.lookup("PluginSystem") && !world.lookup("PluginTask")
@@ -515,7 +530,7 @@ int main(int argc, char** argv)
         check("library unloaded", closeLib(p.h));
         check("after unload: RTTR forgot game::Light", !rttr::type::get_by_name("game::Light").is_valid());
         check("...but not QVector<double>, which the host owns although only the plugin has members of it",
-              rttr::type::get_by_name("QVector<double>").is_valid());
+              rttrKnows("QVector<double>"));
         // Anything of the plugin that was left behind would be called now.
         world.progress();
         world.entity("Thing").set<HostThing>({ "another text that needs the heap" });

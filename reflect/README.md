@@ -97,8 +97,9 @@ Measured on Linux with GCC 13:
 
 | | RTTR 0.9.6 | RTTR master |
 |---|---|---|
-| MSVC 14.52, C++17 | ✔ tested in CI | |
-| MSVC 14.52, C++23 | does not compile (`bind_impl.h`) | ✔ tested in CI |
+| MSVC 14.52 (Visual Studio 2026), C++17 | ✔ in CI | |
+| MSVC 14.52, C++23 | does not compile (`bind_impl.h`) | ✔ in CI, Debug |
+| MSVC 14.44 (Visual Studio 2022), C++23 | | ✔ in CI |
 | GCC 13, C++17 | ✔ | |
 | GCC 13, C++23 | | ✔ |
 

@@ -31,10 +31,16 @@ static int s_seen = 0; // what the callbacks below did
 // A flecs module: a component of its own, too, with whatever is registered in it.
 struct Extension
 {
+    struct Inner // one inside of the other
+    {
+        std::string state = "long enough to be allocated on the heap by std::string";
+        explicit Inner(flecs::world& w) { w.module<Inner>(); }
+    };
     std::string state = "long enough to be allocated on the heap by std::string";
     explicit Extension(flecs::world& w)
     {
         w.module<Extension>();
+        w.import<Inner>();
         w.system<const game::Stats>("InExtension").each([](const game::Stats&) { ++s_seen; });
     }
 };

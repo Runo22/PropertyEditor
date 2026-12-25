@@ -55,7 +55,8 @@ Either way, let go of them before the plugin is unloaded.
 
 `editable` lets rpe's `VariantEditor` edit an object in place: `editor->edit(settings)`,
 or `editor->setLinked(type, pointer)` when the type is only known at run time. Labels,
-limits, units and the file dialog are there without further code.
+limits, tooltips and the file dialog are there without further code. The editor may stay
+open when the plugin is unloaded: `unregister_types()` makes it let go.
 
 ## Loading and saving
 

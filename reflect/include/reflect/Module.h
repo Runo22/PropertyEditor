@@ -147,12 +147,20 @@ namespace reflect
             return own && pointsHere(*own);
         }
 
-        // Values of the type are made, moved and destroyed by code of this module: it was
-        // the first to use the type.
-        inline bool livesHere(const ecs_type_hooks_t& h)
+        // Values of the type are made, moved, destroyed or written out by code of this
+        // module: it was the first to use the type.
+        inline bool livesHere(ecs_world_t* w, flecs::entity_t type, const ecs_type_hooks_t* h)
         {
             const auto here = [](auto... f) { return (... || isHere(reinterpret_cast<std::uintptr_t>(f))); };
-            return here(h.ctor, h.dtor, h.copy, h.move, h.copy_ctor, h.move_ctor, h.ctor_move_dtor, h.move_dtor);
+            if (h && here(h->ctor, h->dtor, h->copy, h->move, h->copy_ctor, h->move_ctor, h->ctor_move_dtor, h->move_dtor))
+                return true;
+#ifdef FLECS_META
+            if (const void* opaque = ecs_get_id(w, type, ecs_id(EcsOpaque)))
+                return pointsHere(*static_cast<const EcsOpaque*>(opaque));
+#else
+            (void)w, (void)type;
+#endif
+            return false;
         }
 
         // Takes on_add, on_set, ... of this module off the type of another one. flecs has
@@ -193,18 +201,40 @@ namespace reflect
             return out;
         }
 
-        // The type among `types` that the query mentions, or 0. (Ids are compared without
-        // their generation and flags, which is their lower half.)
+        // The one of `types` that `id` is, or 0. (Compared without generation and flags, so
+        // that it works for the ids in a query; what is left is the lower half.)
+        inline flecs::entity_t among(const std::vector<flecs::entity_t>& types, flecs::entity_t id)
+        {
+            for (const flecs::entity_t type : types)
+                if (static_cast<std::uint32_t>(id) == static_cast<std::uint32_t>(type))
+                    return type;
+            return 0;
+        }
+
+        // The one of `types` that the query mentions, or 0.
         inline flecs::entity_t firstUsed(const ecs_query_t* q, const std::vector<flecs::entity_t>& types)
         {
             for (int i = 0; q && i < q->term_count; ++i)
             {
                 const ecs_term_t& t = q->terms[i];
                 for (const flecs::entity_t id : { t.id, t.first.id, t.second.id, t.src.id, t.trav })
-                    for (const flecs::entity_t type : types)
-                        if (static_cast<std::uint32_t>(id) == static_cast<std::uint32_t>(type))
-                            return type;
+                    if (const flecs::entity_t type = among(types, id))
+                        return type;
             }
+            return 0;
+        }
+
+        // The one of `types` that a struct has a member of, as far as flecs knows, or 0.
+        inline flecs::entity_t firstMember(ecs_world_t* w, flecs::entity_t aStruct, const std::vector<flecs::entity_t>& types)
+        {
+#ifdef FLECS_META
+            if (const auto* s = static_cast<const EcsStruct*>(ecs_get_id(w, aStruct, ecs_id(EcsStruct))))
+                for (int i = 0; i < ecs_vec_count(&s->members); ++i)
+                    if (const flecs::entity_t type = among(types, ecs_vec_get_t(&s->members, ecs_member_t, i)->type))
+                        return type;
+#else
+            (void)w, (void)aStruct, (void)types;
+#endif
             return 0;
         }
     } // namespace detail

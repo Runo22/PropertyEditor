@@ -50,9 +50,9 @@ and nothing to forget:
 
 - it is called from inside a system or an observer, where flecs would make the changes
   only later;
-- a system, an observer or a query of *someone else* uses one of the types. The message
-  says which: *system 'Render' still uses 'game::Light'*. Plugins that build on each
-  other are unloaded in reverse order.
+- a system, an observer or a query of *someone else* uses one of the types, or a struct
+  of someone else has a member of it. The message says which: *system 'Render' still
+  uses 'game::Light'*. Plugins that build on each other are unloaded in reverse order.
 
 The reason goes to flecs' log, or into a `std::vector<std::string>` you pass as the
 second argument. It then also gets a line for each component that was removed without

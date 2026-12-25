@@ -12,15 +12,16 @@
 //  Call these from the module that owns the types — i.e. from the plugin's own
 //  load/unload entry points, never from the host on the plugin's behalf.
 //
-//  Plugin lifecycle (see README for the full rules):
+//  Plugin lifecycle (docs/plugins.md has the rules):
 //
 //      LoadLibrary
 //      reflect::register_types();          // RTTR + rpe bridges (process level)
 //      reflect::register_world(world);     // flecs components   (per world, sim thread)
 //      ...
 //      std::string keep = reflect::save_world(world); // (hot reload) component data
-//      reflect::unregister_world(world);   // takes everything of the module out of the
-//                                          //   world (sim thread, outside progress())
+//      if (!reflect::unregister_world(world)) // takes everything of the module out of the
+//          return false;                      //   world (sim thread, outside progress());
+//                                          //   false: still in use, stay loaded
 //      reflect::unregister_types();        // drop rpe bridges (GUI stops inspecting)
 //      FreeLibrary                          // RTTR undoes this module's registrations
 //      ... rebuild, LoadLibrary, register_types(), register_world(world) ...
@@ -761,29 +762,35 @@ namespace reflect
     // and the module must stay loaded, because
     //   * the world is running (this was called from a system or an observer) and would
     //     only remove things later. Call it between two progress();
-    //   * a system, an observer or a query of someone else uses one of the types. Take
-    //     that away first; plugins that build on each other are unloaded in reverse.
+    //   * a system, an observer or a query of someone else uses one of the types, or a
+    //     struct has a member of it. Take that away first; plugins that build on each
+    //     other are unloaded in reverse.
     // `notes` says which, and what was removed besides the first two points; without it,
-    // what matters goes to flecs' log.
+    // the reason for a false goes to flecs' log.
     [[nodiscard]] inline bool unregister_world(flecs::world& world, std::vector<std::string>* notes = nullptr)
     {
         ecs_world_t* w = world.c_ptr();
-        const auto note = [&](const std::string& text, bool important) {
+        const auto named = [&](flecs::entity_t e) { return "'" + detail::pathOf(w, e) + "'"; };
+        const auto note = [&](const std::string& text) {
             if (notes)
                 notes->push_back(text);
-            else if (important)
-                ecs_warn("reflect: %s", text.c_str());
+        };
+        const auto refuse = [&](const std::string& why) {
+            if (notes)
+                notes->push_back(why);
+            else
+                ecs_warn("reflect: %s; nothing is removed", why.c_str());
         };
         if (!detail::changesAtOnce(w))
         {
-            note("unregister_world() was called while the world is running; nothing is removed", true);
+            refuse("unregister_world() was called while the world is running");
             return false;
         }
 
+        // What there is of it.
         std::vector<flecs::entity_t> types; // in the order they were registered
-        const auto known = [&](flecs::entity_t id) { return std::find(types.begin(), types.end(), id) != types.end(); };
         const auto add = [&](flecs::entity_t id) {
-            if (id != 0 && ecs_is_alive(w, id) && !known(id))
+            if (id != 0 && ecs_is_alive(w, id) && !detail::among(types, id))
                 types.push_back(id);
         };
         for (const auto find : detail::ownedFlecsTypes())
@@ -791,51 +798,62 @@ namespace reflect
         for (TypeEntry* e = detail::head(); e; e = e->next)
             if (e->flecsId)
                 add(e->flecsId(world));
-        const std::size_t reflected = types.size();
-        std::vector<const ecs_type_hooks_t*> hooksToDrop;
+        const std::vector<flecs::entity_t> reflected = types;
+        const std::vector<flecs::entity_t> components = detail::entitiesWith(w, ecs_id(EcsComponent));
+        std::vector<flecs::entity_t> hooked, runners;
         const bool look = !detail::holdsFlecs(w);
         if (look)
-            for (const flecs::entity_t id : detail::entitiesWith(w, ecs_id(EcsComponent)))
-                if (const ecs_type_hooks_t* hooks = ecs_get_hooks_id(w, id))
-                {
-                    if (detail::livesHere(*hooks))
-                        add(id);
-                    else if (!known(id) && detail::pointsHere(*hooks))
-                        hooksToDrop.push_back(hooks);
-                }
+            for (const flecs::entity_t id : components)
+            {
+                const ecs_type_hooks_t* hooks = ecs_get_hooks_id(w, id);
+                if (detail::livesHere(w, id, hooks))
+                    add(id);
+                else if (hooks && !detail::among(types, id) && detail::pointsHere(*hooks))
+                    hooked.push_back(id);
+            }
 
-        std::vector<flecs::entity_t> runners;
+        // Is it free to go?
         bool free = true;
         for (const detail::Runner& r : detail::runners(w))
         {
             const flecs::entity_t used = detail::firstUsed(r.query, types);
             if (look && r.here)
                 runners.push_back(r.id);
-            else if (used && !known(ecs_get_parent(w, r.id))) // (flecs keeps some of its own below a type)
+            else if (used && !detail::among(types, ecs_get_parent(w, r.id))) // (flecs puts some of its own below a type)
             {
+                refuse(std::string(r.kind) + " " + named(r.id) + " still uses " + named(used)
+                       + " of the module to be unloaded: destruct() it first");
                 free = false;
-                note(std::string(r.kind) + " '" + detail::pathOf(w, r.id) + "' still uses '" + detail::pathOf(w, used)
-                     + "' of the module to be unloaded: destruct() it first; nothing is removed", true);
             }
         }
+        for (const flecs::entity_t id : components)
+            if (!detail::among(types, id))
+                if (const flecs::entity_t member = detail::firstMember(w, id, types))
+                {
+                    refuse(named(id) + " still has a member of " + named(member) + " of the module to be unloaded");
+                    free = false;
+                }
         if (!free)
             return false;
 
         for (const flecs::entity_t id : runners)
             if (ecs_is_alive(w, id))
                 ecs_delete(w, id);
-        for (const ecs_type_hooks_t* hooks : hooksToDrop)
+        for (const flecs::entity_t id : hooked)
         {
-            note("a hook of this module on a component of another one is taken off", false);
-            detail::dropHooks(*hooks);
+            note("the hook that this module put on " + named(id) + " is taken off");
+            detail::dropHooks(*ecs_get_hooks_id(w, id));
         }
-        for (std::size_t i = reflected; i < types.size(); ++i)
-            note("'" + detail::pathOf(w, types[i]) + "' is removed, too: not reflected, but this module was the first "
-                 "to use it", false);
-        for (auto id = types.rbegin(); id != types.rend(); ++id) // structs before the types they embed
+        for (const flecs::entity_t id : types)
+            if (!detail::among(reflected, id))
+                note(named(id) + " is removed, too: not reflected, but this module was the first to use it");
+        // Backwards: structs before the types they embed. A flecs module last, as whatever
+        // was registered inside of it goes with it.
+        std::stable_partition(types.begin(), types.end(), [&](flecs::entity_t id) { return ecs_has_id(w, id, EcsModule); });
+        for (auto id = types.rbegin(); id != types.rend(); ++id)
         {
             if (!ecs_is_alive(w, *id))
-                continue; // it went with the flecs module it is in
+                continue; // it was inside of one that is gone
             ecs_remove_all(w, *id);
             ecs_remove_all(w, ecs_pair(*id, EcsWildcard));
             ecs_remove_id(w, *id, ecs_pair(EcsOnDelete, EcsWildcard)); // (OnDelete, Panic) is not meant for this
