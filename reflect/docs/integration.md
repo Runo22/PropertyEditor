@@ -183,6 +183,7 @@ Başlık başlık ilerle. Bir tipi taşıdığında elle yazılmış kaydını a
 | `RPE_REGISTER_OPTIONAL(T)` | gerekmez |
 | `TypeBridge::registerType<T>()`, `RPE_REGISTER_COMPONENT(T)`, `bindComponent<T>` | gerekmez, `component` yapar |
 | `world.component<T>().member(...)` | gerekmez, `component` ve `meta` yapar |
+| `world.component<T>().add(flecs::Sparse)` | `REFLECT(component, add = flecs::Sparse)` |
 | `RTTR_REGISTRATION_FRIEND` | `REFLECT_FRIEND` |
 | `.method("go", &T::go)` | `FUNC() void go();` |
 

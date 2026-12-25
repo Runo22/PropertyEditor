@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           # a project may build with /WX
-          grep -E "warning C[0-9]+" build.log | grep -E 'reflect[\\/]include|reflect_gen' | sort -u > ours.log || true
+          grep -E "warning C[0-9]+" build.log | grep -E 'reflect[\\/](include|src|third_party)|reflect_gen' | sort -u > ours.log || true
           cat ours.log
           test ! -s ours.log
 
