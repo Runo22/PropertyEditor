@@ -15,6 +15,10 @@
 //    C++23 and this toolset instantiates it inside registration_manager, before
 //    RTTR has defined the struct. Declaring the deleter up front and defining it
 //    once the struct is complete is what the class needed all along.
+//  * MSVC 14.44 (Visual Studio 2022) in C++23 mode: "ambiguous call" to operator
+//    new[] (C2668) for a property that is an array too big to fit into a variant
+//    itself, such as double[3]. RTTR allocates its copy with `new T`, T being the
+//    array type; naming the elements instead does the same and compiles everywhere.
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <memory>
@@ -46,6 +50,44 @@ struct std::default_delete<rttr::detail::type_converter_base>
 #endif
 
 #include <rttr/type>
+
+#if defined(_MSC_VER) && !defined(__clang__) && !defined(REFLECT_RTTR_FIX_ARRAYS)
+#define REFLECT_RTTR_FIX_ARRAYS 1
+#endif
+
+#if REFLECT_RTTR_FIX_ARRAYS + 0
+#include <rttr/variant.h>
+
+namespace rttr
+{
+    namespace detail
+    {
+        template <class E, std::size_t N>
+        struct variant_data_policy_array_big<E[N]> : variant_data_base_policy<E[N], variant_data_policy_array_big<E[N]>>
+        {
+            using Array = E[N];
+
+            static E*& elements(variant_data& data) { return reinterpret_cast<E*&>(data); }
+            static const Array& get_value(const variant_data& data)
+            {
+                return *reinterpret_cast<const Array*>(reinterpret_cast<E* const&>(data));
+            }
+            static void destroy(Array& value) { delete[] &value[0]; }
+            static void clone(const Array& value, variant_data& dest)
+            {
+                elements(dest) = new E[N];
+                copy_array(value, *reinterpret_cast<Array*>(elements(dest)));
+            }
+            static void swap(Array& value, variant_data& dest) { elements(dest) = &value[0]; }
+            template <class U>
+            static void create(U&& value, variant_data& dest)
+            {
+                clone(value, dest);
+            }
+        };
+    } // namespace detail
+} // namespace rttr
+#endif
 
 #ifdef REFLECT_RTTR_FIX_CONVERTER_DELETE
 #include <rttr/detail/type/type_converter.h>

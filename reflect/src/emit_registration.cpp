@@ -148,9 +148,9 @@ namespace reflectgen
         void emitProperty(std::ostringstream& o, const Field& f)
         {
             const std::string name = nameOr(f.attrs, f.name);
-            if (!f.copyable)
+            if (!f.notInRttr.empty())
             {
-                o << "            // skipped " << f.name << ": RTTR cannot hold '" << f.typeSpelling << "', which cannot be copied\n";
+                o << "            // skipped " << f.name << ": RTTR cannot hold '" << f.typeSpelling << "', " << f.notInRttr << "\n";
                 return;
             }
             if (f.getterExpr.empty())

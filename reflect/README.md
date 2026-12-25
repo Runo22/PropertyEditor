@@ -126,6 +126,7 @@ ninja -C build-reflect && ctest --test-dir build-reflect -j4
 | `plugin_roundtrip` | a real plugin: every feature registered, then unloaded and hot-reloaded twice with its data kept, and nothing of it left in the world |
 | `project_*` | [test/project](test/project), a sample project built the way you would, with rules of its own; headers added, changed and removed; each mistake it can make |
 | `generator_*` | the model of one of each, keys, templates, and every error message |
+| `rttr_compat` | what `reflect/RttrCompat.h` does for an unpatched RTTR: arrays as properties |
 
 Third party, included: [inja](https://github.com/pantor/inja) 3.5.0 and
 [nlohmann/json](https://github.com/nlohmann/json) 3.11.3, both MIT; the headers of

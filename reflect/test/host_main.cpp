@@ -303,10 +303,11 @@ int main(int argc, char** argv)
             const flecs::entity ic = world.lookup("ExtU_ModelA_T"), model = world.entity("Model");
             check("types reflected through an alias: a struct and an enum",
                   inputs.get_property("throttle").is_valid() && inputs.get_property("gains").is_valid()
+                      && inputs.get_property("rotation").is_valid() && !inputs.get_property("labels").is_valid()
                       && inputs.get_property("pos").get_type() == rttr::type::get_by_name("game::Pos")
                       && inputs.get_property("mode").get_type() == mode && mode.get_enumeration().get_names().size() == 3);
             check("...known to flecs by their own name, and to rpe", ic.is_valid() && rpe::TypeBridge::resolveByName("ExtU_ModelA_T") == inputs);
-            const char* text = "{\"throttle\":0.5, \"gains\":[1, 2, 3], \"pos\":{\"x\":4, \"y\":5}, \"mode\":\"Mode_On\"}";
+            const char* text = "{\"throttle\":0.5, \"gains\":[1, 2, 3, 4], \"rotation\":[1, 2, 3, 4, 5, 6, 7, 8, 9], \"pos\":{\"x\":4, \"y\":5}, \"mode\":\"Mode_On\"}";
             if (round == 1 && ic)
             {
                 model.add(ic);

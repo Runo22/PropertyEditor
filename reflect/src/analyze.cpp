@@ -282,6 +282,21 @@ namespace reflectgen
             return false;
         }
 
+        // RTTR takes every one-dimensional array with `char` at the bottom of it for a text,
+        // and then does not compile for const char*[4].
+        bool isArrayOfCStrings(CXType t)
+        {
+            const CXType c = clang_getCanonicalType(t);
+            if (c.kind != CXType_ConstantArray)
+                return false;
+            CXType e = clang_getCanonicalType(clang_getArrayElementType(c));
+            if (e.kind != CXType_Pointer)
+                return false;
+            while (e.kind == CXType_Pointer)
+                e = clang_getCanonicalType(clang_getPointeeType(e));
+            return e.kind == CXType_Char_S || e.kind == CXType_Char_U;
+        }
+
         // The coarse kind a template branches on (Field::kind), and the element type
         // of a container.
         std::string kindOf(CXType t, std::string* element)
@@ -540,7 +555,10 @@ namespace reflectgen
             f.typeSpelling = qualifiedSpelling(t);
             f.canonicalType = canonicalSpelling(t);
             f.kind = kindOf(t, &f.element);
-            f.copyable = !isMoveOnly(t);
+            if (isMoveOnly(t))
+                f.notInRttr = "which cannot be copied";
+            else if (isArrayOfCStrings(t))
+                f.notInRttr = "an array of C strings";
             const CXType canon = clang_getCanonicalType(t);
             f.flagsEnum = isReflectedFlagsEnum(canon);
             f.flecsMeta = flecsCanDescribe(t);
@@ -1047,8 +1065,8 @@ namespace reflectgen
                 f.flecsMeta = f.usesQt = false; // flecs writes what it knows
                 f.metaDep.clear();
             }
-            if (!f.copyable && prop && k.r->registered && k.st->options.forRttr)
-                error(f.loc, what + ": RTTR cannot hold a '" + f.typeSpelling + "', which cannot be copied");
+            if (!f.notInRttr.empty() && prop && k.r->registered && k.st->options.forRttr)
+                error(f.loc, what + ": RTTR cannot hold a '" + f.typeSpelling + "', " + f.notInRttr);
             const std::string direct = "&" + k.T + "::" + f.name;
             f.memberExpr = lv.isFinal() ? direct : "::reflect::as_member<" + k.T + ">(" + direct + ")";
             if (lv.isFinal())

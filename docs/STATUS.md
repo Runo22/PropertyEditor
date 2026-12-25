@@ -108,6 +108,9 @@ Asked for on the way:
     forgotten wins over the annotations. `register_types()` says so in the log.
   - Types of headers that can't be edited (written by another tool) can be reflected
     through an alias, enums and structs inside of structs included.
+  - Arrays, which such structs are full of: RTTR does not compile for one of more than 8
+    bytes with MSVC 14.44 in C++23 mode (`RttrCompat.h`), matrices did not compile for
+    flecs with any compiler, and RTTR can't hold arrays of C strings (left out).
   - Messages go to rpe's log, category `reflect`.
   - CI builds at `/W4` and fails on a warning from reflect's headers or generated code.
 
@@ -133,7 +136,7 @@ Worth knowing:
   contents needs an `if()` of its own (it cost 11 s per 20 000 headers).
 
 Tested: Linux GCC 13, C++17 + RTTR 0.9.6 (Release and Debug) and C++23 + RTTR master,
-flecs 4.2.0: 13/13; the rpe suite in Debug, with flecs' asserts: 81/81. Windows CI
+flecs 4.2.0: 14/14; the rpe suite in Debug, with flecs' asserts: 81/81. Windows CI
 (`reflect-windows.yml`): Visual Studio 2022 and 2026, Release and Debug, plus the sample
 project with the Visual Studio generator and every way to get a `libclang.dll`.
 IntelliSense itself can't be tried there.

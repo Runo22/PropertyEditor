@@ -31,6 +31,7 @@ foreach(expected
         "PROP key 'min' is given twice on field 'a'"
         "PROP has no effect: 'Unmarked' is not reflected; add REFLECT() to it"
         "FUNC has no effect: 'Unmarked2' is not reflected"
+        "field 'names': RTTR cannot hold a 'const char*[4]', an array of C strings"
         "noregister contradicts component / meta / editable")
     string(FIND "${out}" "${expected}" pos)
     if(pos EQUAL -1)

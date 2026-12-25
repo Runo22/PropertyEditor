@@ -81,8 +81,8 @@ A `PROP` on a private or protected field needs `REFLECT_FRIEND` in the class.
 - The members of a nameless `struct { ... };` or `union { ... };` are the class's own. Of
   the direct members of a union, `all` takes none; put `PROP` on the ones you want.
 - A type that can't be copied (`std::unique_ptr`, `std::mutex`, a vector of them) can't
-  be held by RTTR: `all` skips it, `PROP` is an error. A move-only type of your own needs
-  `NOPROP`.
+  be held by RTTR: `all` skips it, `PROP` is an error. So it is with an array of C strings
+  (`const char* names[4]`). A move-only type of your own needs `NOPROP`.
 
 ## Getters and setters
 
@@ -189,7 +189,7 @@ For anything beyond a value to look up at run time, write a
 ## What flecs gets
 
 Members flecs can describe: numbers, `bool`, enums, other described structs, fixed
-arrays of those, `std::string`, `std::vector`, and with `reflect/Qt.h` `QString`,
+arrays of those (`double m[3][3]` as nine in a row), `std::string`, `std::vector`, and with `reflect/Qt.h` `QString`,
 `QColor`, `QVector`, `QList` — vectors of numbers, strings, described structs and
 enums. Other members are left out with a comment in the generated code; RTTR and the
 editor still have them.

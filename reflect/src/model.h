@@ -49,7 +49,7 @@ namespace reflectgen
         std::string from;    // the REFLECT base it is inherited from; empty for own members
         bool rttrInherited = false; // RTTR shows it through that base (Record::rttrBases)
         bool isConst = false;       // a const data member: read-only, and not for flecs to write
-        bool copyable = true;       // false: a std::mutex, a vector of unique_ptr ... which RTTR cannot hold
+        std::string notInRttr;      // why RTTR cannot hold it: a std::mutex, a vector of unique_ptr ...; else empty
         bool flagsEnum = false;            // type is a REFLECT(flags) enum
         std::optional<std::string> optionalInner; // std::optional<X> → X
         bool flecsMeta = false;            // flecs knows how to describe the type

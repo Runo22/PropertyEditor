@@ -533,13 +533,13 @@ namespace reflect
     void flecs_member(flecs::component<T>& c, const char* name, M C::*ptr, Range range = {}, const std::string& unit = {})
     {
         static_assert(std::is_base_of<C, T>::value, "a member of T or of one of its bases");
-        using Real = typename std::remove_extent<M>::type;
+        using Real = std::remove_all_extents_t<M>; // to flecs, double m[3][3] is nine in a row
         alignas(T) unsigned char storage[sizeof(T)];
         T* obj = reinterpret_cast<T*>(storage);
         const auto offset = static_cast<size_t>(reinterpret_cast<const unsigned char*>(&(obj->*ptr)) - storage);
         flecs::world w = c.world();
         const flecs::entity_t type = flecs::_::type<Real>::id(w.c_ptr()), unitId = unit.empty() ? 0 : flecs_unit(w, unit);
-        c.member(type, unitId, name, static_cast<int32_t>(std::extent<M>::value), offset);
+        c.member(type, unitId, name, static_cast<int32_t>(std::is_array_v<M> ? sizeof(M) / sizeof(Real) : 0), offset);
         if constexpr (std::is_arithmetic_v<Real> && !std::is_same_v<Real, bool>)
             if (range.min < range.max)
                 c.range(range.min, range.max);

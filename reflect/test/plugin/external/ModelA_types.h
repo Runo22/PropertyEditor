@@ -13,7 +13,9 @@ typedef enum { Mode_Off = 0, Mode_On, Mode_Test = 5 } Mode_T;
 
 typedef struct {
   real_T throttle;
-  real_T gains[3];
+  real_T gains[4];
+  real_T rotation[3][3];
+  const char* labels[2]; /* nothing that RTTR could hold */
   Bus_Pos pos;
   Mode_T mode;
 } ExtU_ModelA_T;

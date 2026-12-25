@@ -68,6 +68,12 @@ add_executable(host host_main.cpp)
 target_link_libraries(host PRIVATE reflect::runtime rpe::core flecs::flecs RTTR::Core ${CMAKE_DL_LIBS})
 
 enable_testing()
+
+# An unpatched RTTR with what it needs from reflect/RttrCompat.h. (On, whatever the compiler.)
+add_executable(rttr_compat rttr_compat.cpp)
+target_link_libraries(rttr_compat PRIVATE reflect::runtime RTTR::Core)
+target_compile_definitions(rttr_compat PRIVATE REFLECT_RTTR_FIX_ARRAYS=1)
+add_test(NAME rttr_compat COMMAND rttr_compat)
 add_test(NAME plugin_roundtrip COMMAND host $<TARGET_FILE:game_plugin> $<TARGET_FILE:game_plugin_v2>)
 
 # SCAN BUILD + batching: a module whose header gains REFLECT only after configure.
