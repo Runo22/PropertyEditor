@@ -473,7 +473,7 @@ namespace
     }
 } // namespace
 
-int main(int argc, char** argv)
+static int run(int argc, char** argv)
 {
     Options o;
     if (!parseCommandLine(Args(argv + 1, argv + argc), o))
@@ -498,4 +498,17 @@ int main(int argc, char** argv)
     const bool clMode = std::find(o.cargs.begin(), o.cargs.end(), "--driver-mode=cl") != o.cargs.end();
     const Args args = compilerArguments(o, clMode);
     return o.emitPch.empty() ? runHeader(o, args, clMode, headerText) : emitPch(o, args);
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    catch (const std::exception& e) // a file system error, say
+    {
+        std::fprintf(stderr, "reflectgen: %s\n", e.what());
+        return 1;
+    }
 }

@@ -48,7 +48,12 @@ int main(int argc, char** argv)
     const std::string beta = call(BETA, "plugin_types");
     check("beta", beta == "beta::Pipe,beta::Valve", beta);
     const std::string inv = call(BETA, "plugin_inventory");
-    check("rule per target sees every header", inv == "Pipe(length) Valve(opening,label)* ", inv);
+#ifdef _DEBUG
+    const std::string pipe = "Pipe(length,leaks) ";
+#else
+    const std::string pipe = "Pipe(length) ";
+#endif
+    check("rule per target sees every header", inv == pipe + "Valve(opening,label)* ", inv);
 
     app::ViewerSettings a;
     a.quality = 42;

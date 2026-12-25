@@ -26,7 +26,8 @@ foreach(expected
         "add REFLECT_BASES(Listed)"
         "reference member 'ref' cannot be reflected"
         "PROP on the static member 'shared'"
-        "field 'lock': RTTR cannot hold a 'std::mutex'")
+        "field 'lock': RTTR cannot hold a 'std::mutex'"
+        "'Keeper::Inner' is private in its class")
     string(FIND "${out}" "${expected}" pos)
     if(pos EQUAL -1)
         message(FATAL_ERROR "missing diagnostic: ${expected}\n--- reflectgen said:\n${out}")

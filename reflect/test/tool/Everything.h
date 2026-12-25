@@ -52,6 +52,10 @@ namespace demo
     {
     };
 
+    // An alias template: its arguments are not those of the type it names.
+    template <class T>
+    using ByName = std::map<std::string, T>;
+
     /// The whole thing.
     /// With a second line.
     class REFLECT(component, name = "demo::All", meta.network = "tcp", meta.flag) Everything : public Base, private Other
@@ -69,6 +73,7 @@ namespace demo
         PROP() int grid[2][3]{};
         PROP() std::optional<float> maybe;
         PROP() std::map<std::string, int> table;
+        PROP() ByName<bool> flags;
         PROP() std::shared_ptr<Other> shared;
         PROP() const Other* pointer = nullptr;
         PROP() math::Vec2 at;

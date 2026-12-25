@@ -24,6 +24,7 @@ class demo::Everything ns=demo "The whole thing. With a second line." {"componen
   public int[2][3] grid [array of int[3]] {}
   public std::optional<float> maybe [optional of float] {}
   public std::map<std::string, int> table [map] {}
+  public std::map<std::basic_string<char>, bool> flags [map] {}
   public std::shared_ptr<demo::Other> shared [other] {}
   public const demo::Other* pointer [pointer] {}
   public demo::math::Vec2 at [struct] {}

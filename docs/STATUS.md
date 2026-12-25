@@ -69,7 +69,8 @@ and to be able to add generators of their own. Agreed plan, steps 1–4 done:
 3. **CMake.** Linking `reflect::module` is the whole integration: the target's folder
    is scanned, new headers and first `REFLECT`s are picked up by the build. One owner
    per header; a header with `REFLECT` that no target owns is an error
-   (`REFLECT_CHECK_OWNERS`). Works with Ninja, Makefiles, Visual Studio.
+   (`REFLECT_CHECK_OWNERS`). Works with Ninja (also Multi-Config), Makefiles, Visual
+   Studio.
 4. **RTTR complete:** methods, constructors, free functions, base classes without a
    vtable (`REFLECT_BASES`), units / category / element label / enumerator labels,
    `meta.<name>`; flecs traits (`add =`); `QString`, `QColor`, `QVector`, `QList` in
@@ -87,8 +88,10 @@ Worth knowing:
 - Vendored: inja 3.5.0, nlohmann/json 3.11.3 (`reflect/third_party`, unmodified).
 - Lines of only `{% %}` tags are dropped by our own code (`dropTagLines`), because
   inja's trimming also eats blanks in the middle of a line.
+- In `Reflect.cmake`, `if()` doesn't short-circuit: a regular expression on file
+  contents needs an `if()` of its own (it cost 11 s per 20 000 headers).
 
-Tested: Linux GCC 13, C++17 + RTTR 0.9.6 and C++23 + RTTR master, flecs 4.2.0: 12/12.
+Tested: Linux GCC 13, C++17 + RTTR 0.9.6 and C++23 + RTTR master, flecs 4.2.0: 13/13.
 Windows CI (`reflect-windows.yml`, MSVC 14.52, same two combinations, plus the sample
 project with the Visual Studio 2026 generator).
 

@@ -348,12 +348,18 @@ macro(_reflect_find_headers target out_var)
     set(${out_var} ${_headers})
 endmacro()
 
+# This may go through every header of a large project: READ and FIND are many times
+# faster than file(STRINGS ... REGEX), and if() evaluates both sides of an AND, so the
+# regular expression has an if() of its own.
 function(_reflect_has_marker header marker out_var)
     set(${out_var} FALSE PARENT_SCOPE)
     if(EXISTS "${header}")
-        file(STRINGS "${header}" _hit REGEX "(^|[^A-Za-z0-9_])${marker}[ \t]*\\(" LIMIT_COUNT 1)
-        if(_hit)
-            set(${out_var} TRUE PARENT_SCOPE)
+        file(READ "${header}" _text)
+        string(FIND "${_text}" "${marker}" _at)
+        if(NOT _at EQUAL -1)
+            if(_text MATCHES "(^|[^A-Za-z0-9_])${marker}[ \t]*\\(")
+                set(${out_var} TRUE PARENT_SCOPE)
+            endif()
         endif()
     endif()
 endfunction()
@@ -620,9 +626,17 @@ function(_reflect_compile target batch_base batch files)
         foreach(_f IN LISTS _part)
             string(APPEND _content "#include \"${_f}\"\n")
         endforeach()
+        # Written right away, not with file(GENERATE): to Ninja Multi-Config that would be a
+        # source nobody makes, because this may run in another directory than the target's.
         set(_batch ${batch_base}_${_k}.cpp)
-        file(GENERATE OUTPUT ${_batch} CONTENT "${_content}")
-        set_source_files_properties(${_batch} TARGET_DIRECTORY ${target} PROPERTIES GENERATED TRUE SKIP_AUTOGEN ON
+        set(_old)
+        if(EXISTS "${_batch}")
+            file(READ "${_batch}" _old)
+        endif()
+        if(NOT _old STREQUAL _content)
+            file(WRITE "${_batch}" "${_content}")
+        endif()
+        set_source_files_properties(${_batch} TARGET_DIRECTORY ${target} PROPERTIES SKIP_AUTOGEN ON
             SKIP_UNITY_BUILD_INCLUSION ON)
         target_sources(${target} PRIVATE ${_batch})
         math(EXPR _i "${_i} + ${batch}")
@@ -679,17 +693,36 @@ function(_reflect_write_args target srcdir outdir preincludes out_var)
         set(_lines "-std=c++$<IF:$<STREQUAL:${_std},>,20,${_std}>")
     endif()
 
-    # CMAKE_CXX_FLAGS (+ the build type's) are not target properties, but variables of
-    # the target's directory.
+    # CMAKE_CXX_FLAGS and the configuration's are not target properties, but variables
+    # of the target's directory.
     get_directory_property(_flags DIRECTORY "${srcdir}" DEFINITION CMAKE_CXX_FLAGS)
-    get_directory_property(_bt DIRECTORY "${srcdir}" DEFINITION CMAKE_BUILD_TYPE)
-    if(_bt)
-        string(TOUPPER "${_bt}" _bt)
-        get_directory_property(_more DIRECTORY "${srcdir}" DEFINITION CMAKE_CXX_FLAGS_${_bt})
-        string(APPEND _flags " ${_more}")
-    endif()
     separate_arguments(_flags NATIVE_COMMAND "${_flags}")
     list(APPEND _lines ${_flags})
+    get_property(_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(_multi)
+        get_directory_property(_configs DIRECTORY "${srcdir}" DEFINITION CMAKE_CONFIGURATION_TYPES)
+    else()
+        get_directory_property(_configs DIRECTORY "${srcdir}" DEFINITION CMAKE_BUILD_TYPE)
+    endif()
+    set(_per_config)
+    foreach(_c IN LISTS _configs)
+        string(TOUPPER "${_c}" _upper)
+        get_directory_property(_flags DIRECTORY "${srcdir}" DEFINITION CMAKE_CXX_FLAGS_${_upper})
+        separate_arguments(_flags NATIVE_COMMAND "${_flags}")
+        list(FILTER _flags EXCLUDE REGEX "[,>]") # they would end the generator expression
+        if(_flags)
+            string(JOIN "\n" _flags ${_flags})
+            string(APPEND _per_config "$<$<CONFIG:${_c}>:${_flags}>\n")
+        endif()
+    endforeach()
+    if(MSVC)
+        # The debug runtime defines _DEBUG, and since CMake 3.15 it is a target property
+        # instead of a flag (by default: debug in the Debug configuration).
+        set(_rt "$<TARGET_GENEX_EVAL:${_t},$<TARGET_PROPERTY:${_t},MSVC_RUNTIME_LIBRARY>>")
+        string(APPEND _per_config
+            "$<$<OR:$<STREQUAL:${_rt},MultiThreadedDebug>,$<STREQUAL:${_rt},MultiThreadedDebugDLL>,"
+            "$<AND:$<STREQUAL:${_rt},>,$<CONFIG:Debug>>>:/D_DEBUG>\n")
+    endif()
 
     set(_pre)
     foreach(_p IN LISTS preincludes)
@@ -700,7 +733,7 @@ function(_reflect_write_args target srcdir outdir preincludes out_var)
     endforeach()
 
     string(JOIN "\n" _content ${_lines} ${_pre})
-    string(APPEND _content "\n"
+    string(APPEND _content "\n" "${_per_config}"
         "$<$<BOOL:${_inc}>:${_I}$<JOIN:${_inc},\n${_I}>>\n"
         "$<$<BOOL:${_def}>:${_D}$<JOIN:${_def},\n${_D}>>\n"
         "$<JOIN:${_opt},\n>\n"
@@ -793,8 +826,8 @@ function(_reflect_check_owners)
         if(_marked)
             # Including our header itself, it is certainly our REFLECT. Otherwise it may
             # be another library's macro of the same name.
-            file(STRINGS "${_h}" _ours REGEX "#[ \t]*include[ \t]*[<\"]reflect/Reflect\\.h" LIMIT_COUNT 1)
-            if(_ours)
+            file(READ "${_h}" _text)
+            if(_text MATCHES "#[ \t]*include[ \t]*[<\"]reflect/Reflect\\.h")
                 list(APPEND _sure "${_h}")
             else()
                 list(APPEND _maybe "${_h}")

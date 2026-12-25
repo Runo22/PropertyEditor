@@ -80,6 +80,37 @@ namespace reflectgen
             return canonicalSpelling(t).find("type-parameter-") != std::string::npos;
         }
 
+        // Is `d` a member of a class template's instantiation? Its scope is not a name then
+        // ("std::vector::iterator" lacks the <int>).
+        bool isInInstantiation(CXCursor d)
+        {
+            for (CXCursor p = clang_getCursorSemanticParent(d);
+                 !clang_Cursor_isNull(p) && clang_getCursorKind(p) != CXCursor_TranslationUnit;
+                 p = clang_getCursorSemanticParent(p))
+                if (!clang_Cursor_isNull(clang_getSpecializedCursorTemplate(p)))
+                    return true;
+            return false;
+        }
+
+        // How many arguments the outermost "<...>" of a spelled type has.
+        int spelledArguments(const std::string& s)
+        {
+            const size_t open = s.find('<');
+            if (open == std::string::npos)
+                return 0;
+            int depth = 0, count = 1;
+            for (size_t i = open; i < s.size(); ++i)
+            {
+                if (s[i] == '<' || s[i] == '(' || s[i] == '[')
+                    ++depth;
+                else if ((s[i] == '>' || s[i] == ')' || s[i] == ']') && --depth == 0)
+                    break;
+                else if (s[i] == ',' && depth == 1)
+                    ++count;
+            }
+            return count;
+        }
+
         // The type as written, with every name fully qualified, so it means the same
         // in any other file: "Vec3" inside namespace game → "game::Vec3", while
         // "std::string" stays "std::string" (the canonical spelling would be
@@ -132,19 +163,27 @@ namespace reflectgen
             if (clang_Cursor_isNull(d) || clang_getCursorKind(d) == CXCursor_NoDeclFound)
                 return canonicalSpelling(t); // built-in types
             const Scope sc = scopeOf(d);
-            if (!sc.ok || sc.qualified.empty())
+            if (!sc.ok || sc.qualified.empty() || isInInstantiation(d))
                 return canonicalSpelling(t);
             if (t.kind == CXType_Typedef)
                 return cv + sc.qualified;
             const int n = clang_Type_getNumTemplateArguments(t);
             if (n <= 0)
                 return cv + sc.qualified;
+            // The arguments as written, if they are the class template's own. Those of an
+            // alias template are not: with `template <class T> using Map =
+            // std::map<std::string, T>;` Map<int> is no std::map<int>.
+            const std::string resolved = canonicalSpelling(t);
+            if (n != spelledArguments(resolved))
+                return resolved;
+            const CXType canon = clang_getCanonicalType(t);
             std::string args;
             for (int i = 0; i < n; ++i)
             {
                 const CXType a = clang_Type_getTemplateArgumentAsType(t, static_cast<unsigned>(i));
-                if (a.kind == CXType_Invalid)
-                    return canonicalSpelling(t); // a value: std::array<float, 3>
+                const CXType own = clang_Type_getTemplateArgumentAsType(canon, static_cast<unsigned>(i));
+                if (a.kind == CXType_Invalid || !clang_equalTypes(clang_getCanonicalType(a), clang_getCanonicalType(own)))
+                    return resolved; // or a value: std::array<float, 3>
                 args += (i ? ", " : "") + qualifiedSpelling(a, depth + 1);
             }
             return cv + sc.qualified + "<" + args + ">";
@@ -164,7 +203,9 @@ namespace reflectgen
                     break;
             }
             const CXType a = clang_Type_getTemplateArgumentAsType(t, i);
-            return a.kind != CXType_Invalid ? a : clang_Type_getTemplateArgumentAsType(clang_getCanonicalType(t), i);
+            const CXType own = clang_Type_getTemplateArgumentAsType(clang_getCanonicalType(t), i);
+            // (An alias template's arguments are not its target's.)
+            return a.kind != CXType_Invalid && clang_equalTypes(clang_getCanonicalType(a), clang_getCanonicalType(own)) ? a : own;
         }
 
         // "name" of a class directly in namespace std (inline namespaces ignored), else "".
@@ -850,7 +891,8 @@ namespace reflectgen
             const std::string sig = signatureOf(m);
             if (isHidden(lv, f.getter, &sig))
             {
-                warning(f.loc, "getter '" + f.getter + "' is hidden by another member of that name in " + k.finalName);
+                warning(f.loc, "getter '" + f.getter + "' is hidden by another member of that name in " + k.finalName
+                                   + "; property '" + f.name + "' is not registered on it");
                 return;
             }
             if (lv.isPattern && methodsNamed(lv.cls, f.getter).size() != 1)
@@ -870,6 +912,13 @@ namespace reflectgen
                     return;
                 }
                 const CXCursor sm = setters[0];
+                const std::string setterSig = signatureOf(sm);
+                if (isHidden(lv, f.setter, &setterSig))
+                {
+                    warning(f.loc, "setter '" + f.setter + "' is hidden by another member of that name in " + k.finalName
+                                       + "; property '" + f.name + "' is not registered on it");
+                    return;
+                }
                 if (clang_getCursorKind(sm) != CXCursor_CXXMethod || clang_CXXMethod_isStatic(sm)
                     || clang_Cursor_getNumArguments(sm) != 1 || clang_CXXMethod_isConst(sm))
                 {
@@ -934,7 +983,7 @@ namespace reflectgen
             if (k.taken.count(f.name) || isHidden(lv, f.name, nullptr))
             {
                 if (!lv.isFinal() && prop)
-                    warning(f.loc, "'" + f.name + "' is hidden by a member of the same name in " + k.finalName);
+                    warning(f.loc, what + " is hidden by a member of the same name in " + k.finalName + " and not registered on it");
                 return;
             }
 
@@ -951,6 +1000,11 @@ namespace reflectgen
             while (element.kind == CXType_ConstantArray)
                 element = clang_getCanonicalType(clang_getArrayElementType(element));
             f.isConst = clang_isConstQualifiedType(element);
+            if (f.isConst)
+            {
+                f.flecsMeta = f.usesQt = false; // flecs writes what it knows
+                f.metaDep.clear();
+            }
             if (!f.copyable && prop && k.r->registered && k.st->options.forRttr)
                 error(f.loc, what + ": RTTR cannot hold a '" + f.typeSpelling + "', which cannot be copied");
             const std::string direct = "&" + k.T + "::" + f.name;
@@ -984,7 +1038,7 @@ namespace reflectgen
                 return; // the derived class has it already
             if (isHidden(lv, m.name, &sig))
             {
-                warning(m.loc, what + " is hidden by another member of that name in " + k.finalName);
+                warning(m.loc, what + " is hidden by another member of that name in " + k.finalName + " and not registered on it");
                 return;
             }
             m.attrs = parseOpts(annot);
@@ -1164,6 +1218,23 @@ namespace reflectgen
 
         // ── the REFLECT declarations ─────────────────────────────────────────────────
 
+        // A type nested in a class can be named from outside only if it is public there.
+        void checkPublic(CXCursor c, bool registered, const Loc& loc, const std::string& name)
+        {
+            if (!registered)
+                return;
+            for (CXCursor p = c; !clang_Cursor_isNull(p) && clang_getCursorKind(p) != CXCursor_TranslationUnit;
+                 p = clang_getCursorSemanticParent(p))
+            {
+                const CX_CXXAccessSpecifier a = clang_getCXXAccessSpecifier(p);
+                if (a == CX_CXXPrivate || a == CX_CXXProtected)
+                {
+                    error(loc, "'" + name + "' is " + accessName(a) + " in its class; generated code can only name a public type");
+                    return;
+                }
+            }
+        }
+
         // `c` is the struct's definition, or (concrete != nullptr) a REFLECT alias of a
         // class template instantiation whose type is `*concrete`.
         void handleRecord(State& st, CXCursor c, const std::string& annot, const CXType* concrete = nullptr)
@@ -1220,6 +1291,7 @@ namespace reflectgen
                 else if (o.key == "rttr_name")
                     r.rttrName = o.value;
             }
+            checkPublic(c, r.registered, r.loc, r.scope.qualified);
             if (!r.component && hasOpt(r.attrs, "add"))
                 error(r.loc, "add = is for a flecs component: use REFLECT(component, add = ...)");
             if (!r.registered && (r.component || r.meta))
@@ -1298,6 +1370,7 @@ namespace reflectgen
                 else if (o.key == "rttr_name")
                     e.rttrName = o.value;
             }
+            checkPublic(c, e.registered, e.loc, e.scope.qualified);
             if (!e.registered && e.component)
                 error(e.loc, "REFLECT: noregister contradicts component");
             clang_visitChildren(

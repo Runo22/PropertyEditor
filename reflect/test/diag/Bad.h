@@ -41,3 +41,4 @@ struct REFLECT() Forgot : Listed { PROP() int a = 0; };
 struct REFLECT() Members { PROP() int& ref; PROP() static int shared; };
 namespace std { class mutex {}; }
 struct REFLECT() Holds { PROP() std::mutex lock; };
+class Keeper { struct REFLECT() Inner { PROP() int a = 0; }; };

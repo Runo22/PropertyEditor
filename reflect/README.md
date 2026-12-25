@@ -45,7 +45,7 @@ register with.
 
 ## Setting it up
 
-1. **LLVM** on the machines that build: on Windows the
+1. **LLVM 16 or newer** on the machines that build: on Windows the
    [official installer](https://github.com/llvm/llvm-project/releases) (it has the
    headers, `libclang.lib` and `libclang.dll`), on Debian / Ubuntu `libclang-dev`.
    It is only used to *read* headers — your code is compiled by your compiler. If it

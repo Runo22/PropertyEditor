@@ -238,7 +238,7 @@ namespace reflectgen
             if (!f.getterExpr.empty())
                 o << "                // skipped " << f.name << ": an accessor, not a data member\n";
             else if (f.isConst)
-                o << "                // skipped " << f.name << ": const, and flecs writes what it knows\n";
+                o << "                // skipped " << f.name << ": const, and flecs would write to it\n";
             else if (!f.flecsMeta)
                 o << "                // skipped " << f.name << ": flecs has no description for '" << f.typeSpelling << "'\n";
             else if (f.stdUse == "shared")

@@ -171,7 +171,7 @@ B: hp kept hit() over() tick()
 D: kept over() tick()
 
 ]=])
-says("and that is said" "'hp' is hidden" "method 'hit' is hidden")
+says("and that is said" "field 'hp' is hidden by a member of the same name in D and not registered on it" "method 'hit' is hidden")
 
 # ── names that are not ASCII ──
 file(WRITE "${WORK}/ışık/Çizgi.h" "#pragma once\n#include <reflect/Reflect.h>\nstruct REFLECT(all) Line { int a = 0; };\n")

@@ -96,6 +96,9 @@ include/rpe/
 src/     mirrors include/
 test/    the demo app and the regression tests (one executable per test)
 docs/    the documentation
+reflect/ a module of its own (RPE_WITH_REFLECT): generates the RTTR, flecs and rpe
+         registration of your types — and code of your own — from annotations in
+         your headers → reflect/README.md
 ```
 
 ## Design notes

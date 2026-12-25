@@ -106,6 +106,9 @@ add_test(NAME generator_tool
 # A user's project (project/): plugins that join with one line, rules of its own; and
 # the mistakes one can make there. REFLECT_TEST_GENERATORS: CMake generators to try.
 set(_generators ${CMAKE_GENERATOR})
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    list(APPEND _generators "Ninja Multi-Config")
+endif()
 find_program(REFLECT_MAKE make)
 if(REFLECT_MAKE AND NOT WIN32)
     list(APPEND _generators "Unix Makefiles")
@@ -115,7 +118,7 @@ set(REFLECT_TEST_GENERATORS ${_generators} CACHE STRING "CMake generators the sa
 foreach(_g IN LISTS REFLECT_TEST_GENERATORS)
     string(MAKE_C_IDENTIFIER "${_g}" _id)
     add_test(NAME project_${_id}
-             COMMAND ${CMAKE_COMMAND} -DCASE=build -DWORK=${CMAKE_CURRENT_BINARY_DIR}/project_${_id} "-DGENERATOR=${_g}"
+             COMMAND ${CMAKE_COMMAND} -DCASE=build "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/a project_${_id}" "-DGENERATOR=${_g}"
                      -DREFLECTGEN=$<TARGET_FILE:reflectgen> -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/project_test.cmake)
 endforeach()
