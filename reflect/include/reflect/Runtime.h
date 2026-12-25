@@ -437,6 +437,18 @@ namespace reflect
     }
 
 #ifdef FLECS_META
+    namespace detail
+    {
+        template <class T, class = void>
+        struct HasToStdString : std::false_type
+        {
+        };
+        template <class T>
+        struct HasToStdString<T, std::void_t<decltype(std::declval<const T&>().toStdString())>> : std::true_type
+        {
+        };
+    } // namespace detail
+
     // min and max of a member. min == max: none, as in flecs.
     struct Range
     {
@@ -449,6 +461,18 @@ namespace reflect
             return { static_cast<double>(min), static_cast<double>(max) };
         else
             return {}; // dates and the like: flecs has ranges of numbers only
+    }
+
+    // units = kForce, whatever kind of text that is; none if it is no text.
+    template <class T>
+    std::string text(const T& value)
+    {
+        if constexpr (std::is_constructible_v<std::string, const T&>)
+            return std::string(value);
+        else if constexpr (detail::HasToStdString<T>::value) // QString
+            return value.toStdString();
+        else
+            return {};
     }
 
     // The unit with this symbol: one the world has (flecs::units), else a new one.

@@ -239,7 +239,8 @@ namespace reflectgen
             if (min && max)
                 more = ", ::reflect::range(" + min->value + ", " + max->value + ")";
             if (units)
-                more += (more.empty() ? ", {}, " : ", ") + units->value;
+                more += (more.empty() ? ", {}, " : ", ")
+                        + (units->value[0] == '"' ? units->value : "::reflect::text(" + units->value + ")");
             const std::string add = "::reflect::flecs_member(rg_component, " + cppString(f.name) + ", " + f.memberExpr + more + ");\n";
             if (!f.getterExpr.empty())
                 o << "                // skipped " << f.name << ": an accessor, not a data member\n";

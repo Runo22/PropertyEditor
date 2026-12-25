@@ -91,7 +91,7 @@ Asked for on the way:
   `unregister_world()` finds what a world holds of a module by address
   (`reflect/Module.h`): systems, observers, hooks, components that aren't reflected. It
   refuses (`false`, `[[nodiscard]]`) while others use the types or the world is running.
-  Tried under ASan with 34 cases, flecs with and without asserts.
+  Tried under ASan with 35 cases, flecs with and without asserts.
 - **A bug of rpe found with that:** `EcsMirror` kept a query on the component the entity
   list is filtered by; deleting that component (a plugin going) aborted the app when flecs
   has its asserts on. The query lives for one scan now.
